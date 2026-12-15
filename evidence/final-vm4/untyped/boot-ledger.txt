@@ -1,0 +1,14 @@
+# ff-untyped boot ledger
+
+| # | ELF sha256 (12) | Config / hypothesis | Terminal |
+|---|---|---|---|
+| 1 | `6f7b735397c5` | cota MAX_PIECE + best-fit de untypeds + censo + re-find tras swap; URL, forkserver ON | Sin cap fault: el 2º Firefox carga entero. Fork 531 MiB. Pool agotado más tarde. `TypeError ... documentElement is null`, ff_rc 0. |
+| 2 | `f5efd9fb1532` | + skip de páginas cero/file limpias en fork + stack sin mapeo eager + modelo children | Regresión: `hello_rc_is_42`, `FSMAP PASS`, `Mozilla Firefox 162.0`. |
+| 3 | `ce6c71bef862` | + contabilidad de retypes directos (swap/arena/DMA); URL, forkserver ON | Fork 353 MiB (shared 176 MiB), segundo fork 408 MiB (shared 198 MiB); sin agotamiento; memoria recuperada al exit. `TypeError ... documentElement is null`, ff_rc 0. 347 s. |
+| 4 | `ce6c71bef862` | matriz de configs con data: URL | Inválido: busybox `timeout` usa vfork -> ENOSYS. |
+| 5 | `ce6c71bef862` | matriz B=e10s ON / A=ff-connect con data: URL | B: mismo `TypeError`; e10s no arregla el hidden frame. A: (driver timeout) |
+| 6 | `e5c2f76919ce` | + timing TSC; URL, forkserver ON | Fork 355.6 MiB, `chk_ms=21130`; 2º fork 410.9 MiB `chk_ms=23649`. Mismo `TypeError`, ff_rc 0, 344 s. |
+| 7 | `3d18b6fc9d75` | + ventana de request virtio de 16 páginas (hasta 127 sectores); URL, forkserver ON | FALLO: la status en +0xF000 solapaba la página 6 del request -> `index parsed 118/134`, `FSMAP MISMATCH`, ff_rc 127. 28 s. |
+| 8 | `cba6ba91824d` | status movida a +0x18000; URL, forkserver ON | Gates en el mismo boot: `hello_rc_is_42`, `FSMAP sampled=184 bad=0 PASS`, `Mozilla Firefox 162.0`. Fork 355.6 MiB `chk_ms=27121`; 2º fork 412.9 MiB `chk_ms=30187`. `TypeError`, ff_rc 0, 384 s. |
+| 9 | `4dae739a60c7` | span clean-check recorre filemaps (no 512 búsquedas lineales); URL, forkserver ON | Gates PASS. Fork 355.616 KiB `chk_ms=28014`; 2º fork 408.860 KiB `chk_ms=31252`. `TypeError`, ff_rc 0, 384 s. |
+| 10 | `4dae739a60c7` | Regresión dedicada del ELF final | **PASS**: `hello_rc_is_42`, `FSMAP sampled=184 bad=0 PASS`, `Mozilla Firefox 162.0`. 51 s. |

@@ -1,0 +1,34 @@
+# MANIFEST sha256 -- FUSION final-vm3 (2026-12-12)
+# Nota 2026-12-12: README.md de src/fusion-image actualizado para aclarar que
+# TLS se resolvio aparte (tls-unlock) y esta imagen sigue sin TLS por cnode.
+# Hash de ese README actualizado abajo; RESULT.md y evidencia sin cambios.
+# kernel pristino seL4:
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# root-task fusionado (boot final ciclo4 = ciclos 2/3 = rebuild desde fusion.patch):
+96148d41c39ae33e32269cdc06773f3d7f7cc66c4f0c4873c9049d73fd691f90  /tmp/opencode/sel4-direct6/fusion/proj/out/root-task.elf
+# parche unico vs F2 original:
+44e21e56b46998b1a20bae01d49e0a0a67ca31be40677b189cdc19c205316dd4  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/fusion-image/fusion.patch
+# evidencia (evidence/final-vm3/fusion/):
+65347e4ded8fce8488dae5e7bd076473a1525ffa2161ac74967d4dc9c0e9ab2f  RESULT.md
+a3c9f6cd7a9c79eb2676bafbaa8ce61fc8635495c490d635b389a67d3874993c  qemu-fusion-boot.log
+ac6c877395d6e19b2b82b578ca17c532840210c721a11101bc2a457605b9297e  frame-1.ppm
+d730d3a1b7036d4f6872adbb542dc466daa45c014eeab9bcfa323c61070aa31e  frame-1.png
+87cd1701b0f28d4fe1b7589b9ae63a5a31e875c772296781758d4c164ca821ec  frame-2.ppm
+662ae6ccf1cfc72065d1e88e69ade9523e7d986158ebb45b7f800186e4e2a0a0  frame-2.png
+2752d6ffd3ceded68777150ba4b3a74b8527b9c0ac7a2462bb839a355479b8f9  run-cycle4.log
+# entregable src/fusion-image (archivos clave):
+5f118d170a211b1ddbe9ab68712d4de1960c786ede721a06fb129fa5a082cfaa  Makefile
+c8c105d502b1d7460bb661f7b68336b4f8caf295f3f426ab622422d4295b9df3  README.md
+ccf2d1ce304baf5e897c1b81297742b435fc9fe9c17c1801311e4abde866f1a5  run.sh
+da79d8df4713b4cb1eeeb45f9b5cf6a2736d5380b87d348b1ec0bffbbc70f2c6  build_rootfs.sh
+36d11cc1fb8053b47dd3eafc17d70e187edded78110a7e9e3ccf0acbcb74bd39  drive_fusion.py
+083ae6cb81520f9a8c0986f4bf682bbca2aecd02ea717c138231755b7458858b  gen_ca_c.py
+092c1a627216b84e969bcafc760e59f411c290d8a0ee4ca08bd1e2802a12d0b6  src/root_main.c
+d869d584bd2dbccb8c6f495a27ef9b9d4f80ca5d5049ed9365e668cc25adc44b  src/syscall_core.c
+b2fb0f4e16a6504acb8ef2f17419d8a747a33b0f032832778b2689e840300476  src/syscall_core.h
+18b97ab205a9a5c74469ae75bfc468bfe7c66cbd07f1ea176e4d28233922d7f5  src/gen_ramfs.py
+28b58b44a42b339d26f3f8ebd42cb2442d1267d690c6fe8eb413ac84bd1e9b05  src/dynamic_loader.c
+0e9ff295c3214913c858da52775243e77ebb6b77d21ddabac7b7f763c1fb0576  src/dynld_adapter.c
+472e08eed5aa5b7344d903df3320973a8988fc1afe55325c97d7a1e9b68bdbe6  guest/hello_dyn.c
+3f4be04fa43c8e8fd897c6cde18bc2f4d093faae16c87069f15e304d7ea0c289  guest/nettest.c
+cff91369ba92ab5d406930598cfeea9b3dbac52b1696edb183996d8007a57e9e  guest/gfx_app_sel4.c

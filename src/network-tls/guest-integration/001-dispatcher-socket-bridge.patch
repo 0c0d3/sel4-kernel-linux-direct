@@ -1,0 +1,1288 @@
+--- a/Makefile
++++ b/Makefile
+@@ -22,9 +22,45 @@
+ build/syscall_core.o: src/syscall_core.c src/syscall_core.h src/syscall_names.h build/ramfs_data.h
+ 	$(CC) $(CFLAGS) -c src/syscall_core.c -o $@
+ 
+-out/root-task.elf: build/root_main.o build/syscall_core.o src/linker.ld
++# W2 TLS (optional, on by default in this integration copy): F5 tls_client.c
++# + freestanding OpenSSL stubs + host libssl/libcrypto.a + embedded CA PEM.
++# F5_FIXED_TIME is baked into the stubs for X.509 date checks (demo entropy
++# warning applies, see root_main.c). F5_CA_PEM: self-signed localhost cert.
++W2_WITH_TLS ?= 1
++F5_FIXED_TIME ?= $(shell date +%s)
++F5_CA_PEM ?= /tmp/opencode/sel4-direct5/network-int/tls_cert.pem
++ifeq ($(W2_WITH_TLS),1)
++CFLAGS += -DW2_WITH_TLS=1
++endif
++
++# W2: F5 stack objects (copies in src/f5/ from src/network-tls/src/{net,driver}).
++# Same freestanding flags as the dispatcher, plus fortify off (F5 iter-3:
++# glibc *_chk helpers do not exist freestanding).
++F5_SRCS := tcpip_min dns_min net_api virtio_net_legacy
++F5_OBJS := $(addprefix build/,$(addsuffix .o,$(F5_SRCS)))
++
++build/%.o: src/f5/%.c src/f5/*.h
++	$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Isrc/f5 -c $< -o $@
++
++ifeq ($(W2_WITH_TLS),1)
++TLS_OBJS := build/tls_client.o build/openssl_freestanding_stubs.o build/tls_ca.o
++build:
++	mkdir -p build
++build/openssl_freestanding_stubs.o: src/f5/openssl_freestanding_stubs.c src/f5/*.h
++	$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Isrc/f5 -DF5_FIXED_TIME=$(F5_FIXED_TIME) -c $< -o $@
++build/tls_ca.c: $(F5_CA_PEM) gen_ca_c.py | build
++	python3 gen_ca_c.py $(F5_CA_PEM) $@
++build/tls_ca.o: build/tls_ca.c src/f5/*.h
++	$(CC) $(CFLAGS) -c $< -o $@
++TLS_LIBS := -Bstatic -L/usr/lib/x86_64-linux-gnu -lssl -lcrypto
++else
++TLS_OBJS :=
++TLS_LIBS :=
++endif
++
++out/root-task.elf: build/root_main.o build/syscall_core.o $(F5_OBJS) $(TLS_OBJS) src/linker.ld
+ 	mkdir -p out
+-	$(CC) $(LDFLAGS) build/root_main.o build/syscall_core.o -o $@
++	$(CC) $(LDFLAGS) build/root_main.o build/syscall_core.o $(F5_OBJS) $(TLS_OBJS) $(TLS_LIBS) -o $@
+ 	ls -l $@; file $@
+ 
+ out/MANIFEST.txt: out/root-task.elf
+--- a/src/root_main.c
++++ b/src/root_main.c
+@@ -24,6 +24,18 @@
+ #include <stdint.h>
+ #include <stddef.h>
+ #include "syscall_core.h"
++/* W2: F5 userspace network stack (copied from src/network-tls/src/, see
++ * guest-integration/README). Only the wire/stream layers are linked:
++ * tcpip_min + dns_min + net_api + virtio_net_legacy driver. */
++#include "f5/tcpip_min.h"
++#include "f5/dns_min.h"
++#include "f5/net_api.h"
++#include "f5/virtio_net_legacy.h"
++#if defined(W2_WITH_TLS) && W2_WITH_TLS
++#include "f5/tls_client.h"
++extern const char f5_tls_ca_pem[];
++extern const unsigned int f5_tls_ca_pem_len;
++#endif
+ 
+ /* ---------- freestanding string/mem helpers (gcc may emit these) ---------- */
+ void *memcpy(void *d, const void *s, uint64_t n) { unsigned char *dd = d; const unsigned char *ss = s; for (uint64_t i = 0; i < n; i++) dd[i] = ss[i]; return d; }
+@@ -37,6 +49,127 @@
+ char *strncpy(char *d, const char *s, uint64_t n) { uint64_t i = 0; for (; i < n && s[i]; i++) d[i] = s[i]; for (; i < n; i++) d[i] = 0; return d; }
+ char *strcat(char *d, const char *s) { uint64_t n = strlen(d); strcpy(d + n, s); return d; }
+ 
++/* W2: helpers the F5 stack needs freestanding (pattern from F5 pd/minilibc.c,
++ * which is the documented source of these: tcpip_parse_ipv4 uses sscanf,
++ * tcpip_http_get uses strtol, the bridge uses strstr). */
++static int hs_isspace(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
++static int hs_isdigit(int c) { return c >= '0' && c <= '9'; }
++char *strstr(const char *hay, const char *needle)
++{
++    if (!*needle) return (char *)hay;
++    for (uint64_t i = 0; hay[i]; i++) { uint64_t j = 0; while (needle[j] && hay[i + j] == needle[j]) j++; if (!needle[j]) return (char *)(hay + i); }
++    return 0;
++}
++char *strchr(const char *s, int c){ while(*s){ if(*s==(char)c) return (char*)s; s++; } return c==0?(char*)s:0; }
++int atoi(const char *s){ int sign=1; long v=0; while(hs_isspace((unsigned char)*s)) s++; if(*s=='-'){sign=-1;s++;} else if(*s=='+') s++; while(hs_isdigit((unsigned char)*s)){ v=v*10+(*s-'0'); s++; } return (int)(sign*v); }
++long strtol(const char *s, char **end, int base)
++{
++    (void)base; int sign = 1; long v = 0;
++    while (hs_isspace((unsigned char)*s)) s++;
++    if (*s == '-') { sign = -1; s++; } else if (*s == '+') s++;
++    while (hs_isdigit((unsigned char)*s)) { v = v * 10 + (*s - '0'); s++; }
++    if (end) *end = (char *)s;
++    return sign * v;
++}
++unsigned long strtoul(const char *s, char **end, int base)
++{
++    while (hs_isspace((unsigned char)*s)) s++;
++    if (*s == '+') s++;
++    unsigned b = (unsigned)base;
++    if ((b == 0 || b == 16) && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { s += 2; b = 16; }
++    else if (b == 0) b = 10;
++    unsigned long v = 0;
++    for (;;) {
++        int d = (*s >= '0' && *s <= '9') ? *s - '0' : (*s >= 'a' && *s <= 'z') ? *s - 'a' + 10 : (*s >= 'A' && *s <= 'Z') ? *s - 'A' + 10 : -1;
++        if (d < 0 || (unsigned)d >= b) break;
++        v = v * b + (unsigned long)d; s++;
++    }
++    if (end) *end = (char *)s;
++    return v;
++}
++static int f5_vsscanf(const char *str, const char *fmt, __builtin_va_list ap)
++{
++    int assigned = 0; const char *p = str;
++    for (const char *f = fmt; *f; f++) {
++        if (*f != '%') {
++            if (*f == ' ') { while (hs_isspace((unsigned char)*p)) p++; continue; }
++            if (*p != *f) break;
++            p++; continue;
++        }
++        f++;
++        if (*f == 'c') { char *o = __builtin_va_arg(ap, char *); if (!*p) break; *o = *p++; assigned++; }
++        else if (*f == 's') { char *o = __builtin_va_arg(ap, char *); if (!*p) break; while (*p && !hs_isspace((unsigned char)*p)) *o++ = *p++; *o = 0; assigned++; }
++        else if (*f == 'u' || *f == 'd') {
++            int neg = 0; unsigned v = 0; int any = 0;
++            while (hs_isspace((unsigned char)*p)) p++;
++            if (*f == 'd' && *p == '-') { neg = 1; p++; }
++            while (hs_isdigit((unsigned char)*p)) { v = v * 10 + (unsigned)(*p++ - '0'); any = 1; }
++            if (!any) break;
++            if (*f == 'd') { int *o = __builtin_va_arg(ap, int *); *o = neg ? -(int)v : (int)v; }
++            else { unsigned *o = __builtin_va_arg(ap, unsigned *); *o = v; }
++            assigned++;
++        } else break;
++    }
++    return assigned;
++}
++/* glibc <stdio.h> macro-redirects sscanf -> __isoc99_sscanf, which is the
++ * symbol F5 objects reference; defining sscanf once therefore provides both. */
++int sscanf(const char *str, const char *fmt, ...) { __builtin_va_list ap; __builtin_va_start(ap, fmt); int r = f5_vsscanf(str, fmt, ap); __builtin_va_end(ap); return r; }
++
++/* W2: minimal snprintf for the F5 stack (tcpip_min/dns_min/net_api). Supports
++ * %s %d %i %u %x %c %% with optional 0-flag, field width and l/ll/z length
++ * (all treated as 64-bit, matching the F5 format strings in use). Returns
++ * would-be length like C99 snprintf. Not a general printf. */
++int snprintf(char *out, uint64_t cap, const char *fmt, ...)
++{
++    __builtin_va_list ap; __builtin_va_start(ap, fmt);
++    uint64_t n = 0;
++    #define SNOUT(ch) do { if (cap && n + 1 < cap) out[n] = (char)(ch); n++; } while (0)
++    for (const char *p = fmt; *p; p++) {
++        if (*p != '%') { SNOUT(*p); continue; }
++        p++;
++        if (!*p) break;
++        int zero = 0, width = 0;
++        if (*p == '-') { /* left-justify unsupported: treat as width then pad right semantics lost; F5 does not use it */ p++; }
++        if (*p == '0') { zero = 1; p++; }
++        while (*p >= '0' && *p <= '9') { width = width * 10 + (*p - '0'); p++; }
++        int islong = 0;
++        if (*p == 'l') { islong = 1; p++; if (*p == 'l') p++; }
++        if (*p == 'z') { islong = 1; p++; }
++        if (*p == 'h') p++;
++        char spec = *p;
++        uint64_t uv = 0; int64_t sv = 0; const char *ss = 0; char sc = 0;
++        char numbuf[32]; int nlen = 0;
++        if (spec == 's') { ss = __builtin_va_arg(ap, const char *); if (!ss) ss = "(null)"; }
++        else if (spec == 'd' || spec == 'i') { sv = islong ? __builtin_va_arg(ap, int64_t) : (int64_t)__builtin_va_arg(ap, int); }
++        else if (spec == 'u' || spec == 'x') { uv = islong ? __builtin_va_arg(ap, uint64_t) : (uint64_t)__builtin_va_arg(ap, unsigned int); }
++        else if (spec == 'c') { sc = (char)__builtin_va_arg(ap, int); }
++        else if (spec == '%') { SNOUT('%'); continue; }
++        else { SNOUT('%'); SNOUT(spec); continue; }
++        if (ss) { int L = 0; while (ss[L]) L++; for (int i = 0; i < L; i++) SNOUT(ss[i]); continue; }
++        if (spec == 'c') { SNOUT(sc); continue; }
++        /* numeric */
++        uint64_t mag = (spec == 'd' || spec == 'i') ? (sv < 0 ? (uint64_t)(-sv) : (uint64_t)sv) : uv;
++        int base = (spec == 'x') ? 16 : 10;
++        char rev[24]; int nr = 0;
++        if (mag == 0) rev[nr++] = '0';
++        while (mag) { int d = (int)(mag % (uint64_t)base); mag /= (uint64_t)base; rev[nr++] = (char)(d < 10 ? '0' + d : 'a' + d - 10); }
++        int neg = (spec == 'd' || spec == 'i') && sv < 0;
++        nlen = nr + neg;
++        int pad = width > nlen ? width - nlen : 0;
++        if (neg) SNOUT('-');
++        if (!zero) for (int i = 0; i < pad; i++) SNOUT(' ');
++        if (zero) for (int i = 0; i < pad; i++) SNOUT('0');
++        for (int i = nr - 1; i >= 0; i--) SNOUT(numbuf[0] = rev[i]);
++        (void)numbuf;
++    }
++    __builtin_va_end(ap);
++    if (cap) out[n < cap ? n : cap - 1] = 0;
++    #undef SNOUT
++    return (int)n;
++}
++
++
+ /* ---------- raw seL4 layer ---------- */
+ typedef uint64_t word;
+ struct ipcbuf {
+@@ -507,6 +640,562 @@
+     return i;
+ }
+ 
++/* ================= W2: F5 network bridge (dispatcher <-> F5 stack) =================
++ * Architecture note (honest): F5's deliverable is a Microkit PD, but F2 is a
++ * bare seL4 first-build root task (no Microkit, no loader, its kernel comes
++ * from sel4-linux-integration/first-build). There is no channel by which a
++ * Microkit PD could be addressed from this root task. The integration that
++ * closes on this base is therefore: the F5 stack (virtio-net legacy polling
++ * driver + tcpip_min + dns_min + net_api, unmodified copies in src/f5/) is
++ * linked into the dispatcher root task itself -- still pure userspace, still
++ * pristine kernel -- and the guest's socket syscalls (syscall_core.c) are
++ * routed to it through plat_net_* below. The guest thread is fault-blocked
++ * while a syscall is serviced, so the root task can spin-poll the NIC on its
++ * behalf exactly like net_pd.c did. Single TCP connection at a time and
++ * DNS-only UDP are F5 tcpip_min limitations, kept and logged, not hidden. */
++#define NET_E_AGAIN    11
++#define NET_E_BADF      9
++#define NET_E_CONNREFUSED 111
++#define NET_E_CONNRESET 104
++#define NET_E_EISCONN  106
++#define NET_E_HOSTUNREACH 113
++#define NET_E_INVAL    22
++#define NET_E_NOTCONN 107
++#define NET_E_NOTSOCK  88
++#define NET_E_NOTSUPP  95
++#define NET_E_EMFILE   24
++#define NET_E_ENODEV   19
++#define NET_E_TIMEDOUT 110
++#define NET_E_PIPE     32
++#define NET_DMA_PAGES  48
++#define NET_DMA_VA     (2ULL << 39) /* root vspace, PML4 idx 2 (window is idx 1) */
++#define NET_MAX_SOCK   4
++
++static word net_pci_cap, net_bar_cap;
++static int net_dma_ready, net_dev_state; /* 0 uninit, 1 ready, -1 failed */
++static uint8_t *net_dma_va;
++static uint64_t net_dma_pa;
++static uint16_t net_bar_base;
++static vnl_dev_t net_vdev;
++static tcpip_config_t net_cfg;
++static tcpip_stack_t net_st, net_dns_st;
++static net_conn_t net_conn;
++static int net_tcp_owner = -1;
++
++struct netsock {
++    int used, type, nonblock, connected, has_remote, rd_closed, wr_closed;
++    uint32_t rip; uint16_t rport, lport;
++    uint8_t dns_resp[1024]; int dns_len;
++};
++static struct netsock netsocks[NET_MAX_SOCK];
++
++static void net_fmt_ip(uint32_t ip, char *buf, uint64_t cap)
++{ tcpip_format_ipv4(ip, buf, (size_t)cap); }
++
++/* ---- generic IOPort caps for PCI config (0xCF8) and virtio BAR0 ---- */
++static int net_issue_ioport(word first, word last, word *cap_out)
++{
++    word slot = slot_alloc();
++    if (!slot) return -1;
++    word caps[1] = { ROOT_CNODE_CAP };
++    word mrs[4] = { first, last, slot, 64 };
++    word out[4];
++    int e = invoke(IOPORT_CONTROL_CAP, 44 /*IOPortControl_Issue*/, mrs, 4, caps, 1, out);
++    if (e) { plat_log("[net] IOPort issue [%lx,%lx] err=%d slot=%lu\n", first, last, e, slot); return -1; }
++    *cap_out = slot;
++    return 0;
++}
++static uint32_t net_io_in32(word cap, int port) { word mrs[1] = { (word)port }; word out[4]; int e = invoke(cap, 47 /*IOPortIn32*/, mrs, 1, 0, 0, out); return e ? 0xffffffffu : (uint32_t)out[0]; }
++static void net_io_out32(word cap, int port, uint32_t v) { word mrs[2] = { (word)port, (word)v }; invoke(cap, 50 /*IOPortOut32*/, mrs, 2, 0, 0, 0); }
++static uint8_t net_io_in8(word cap, int port) { word mrs[1] = { (word)port }; word out[4]; int e = invoke(cap, 45, mrs, 1, 0, 0, out); return e ? 0xff : (uint8_t)out[0]; }
++static uint16_t net_io_in16(word cap, int port) { word mrs[1] = { (word)port }; word out[4]; int e = invoke(cap, 46, mrs, 1, 0, 0, out); return e ? 0xffff : (uint16_t)out[0]; }
++static void net_io_out8(word cap, int port, uint8_t v) { word mrs[2] = { (word)port, (word)v }; invoke(cap, 48, mrs, 2, 0, 0, 0); }
++static void net_io_out16(word cap, int port, uint16_t v) { word mrs[2] = { (word)port, (word)v }; invoke(cap, 49, mrs, 2, 0, 0, 0); }
++
++static uint32_t net_pci_read32(uint32_t dev, uint32_t reg)
++{ net_io_out32(net_pci_cap, 0xCF8, 0x80000000u | ((dev & 0x1fu) << 11) | (reg & 0xfcu)); return net_io_in32(net_pci_cap, 0xCFC); }
++static void net_pci_write32(uint32_t dev, uint32_t reg, uint32_t v)
++{ net_io_out32(net_pci_cap, 0xCF8, 0x80000000u | ((dev & 0x1fu) << 11) | (reg & 0xfcu)); net_io_out32(net_pci_cap, 0xCFC, v); }
++
++/* ---- virtio BAR0 ops (offsets relative to discovered BAR0) ---- */
++static uint32_t bar_in32(void *c, uint32_t off) { (void)c; return net_io_in32(net_bar_cap, net_bar_base + (int)off); }
++static uint16_t bar_in16(void *c, uint32_t off) { (void)c; return net_io_in16(net_bar_cap, net_bar_base + (int)off); }
++static uint8_t  bar_in8(void *c, uint32_t off) { (void)c; return net_io_in8(net_bar_cap, net_bar_base + (int)off); }
++static void bar_out32(void *c, uint32_t off, uint32_t v) { (void)c; net_io_out32(net_bar_cap, net_bar_base + (int)off, v); }
++static void bar_out16(void *c, uint32_t off, uint16_t v) { (void)c; net_io_out16(net_bar_cap, net_bar_base + (int)off, (uint16_t)v); }
++static void bar_out8(void *c, uint32_t off, uint8_t v) { (void)c; net_io_out8(net_bar_cap, net_bar_base + (int)off, v); }
++
++/* ---- frame glue (adapted from F5 pd/net_pd.c) ---- */
++#define NET_SW_FRAMES 16
++static uint8_t net_sw_frames[NET_SW_FRAMES][1518];
++static uint16_t net_sw_len[NET_SW_FRAMES];
++static unsigned net_sw_head, net_sw_tail, net_sw_count;
++static void net_on_rx(void *ctx, const uint8_t *f, size_t len)
++{
++    (void)ctx;
++    if (net_sw_count >= NET_SW_FRAMES || len > 1518) return;
++    memcpy(net_sw_frames[net_sw_tail], f, len);
++    net_sw_len[net_sw_tail] = (uint16_t)len;
++    net_sw_tail = (net_sw_tail + 1) % NET_SW_FRAMES;
++    net_sw_count++;
++}
++static int drv_tx(const uint8_t *f, size_t len, void *ctx)
++{ (void)ctx; return vnl_send_frame(&net_vdev, f, len) == 0 ? (int)len : -1; }
++static int drv_rx(uint8_t *f, size_t cap, void *ctx)
++{
++    (void)ctx;
++    for (long spin = 0; spin < 400000 && net_sw_count == 0; spin++) {
++        vnl_poll_rx(&net_vdev, net_on_rx, NULL);
++        vnl_poll_tx(&net_vdev);
++    }
++    if (net_sw_count == 0) return 0;
++    size_t len = net_sw_len[net_sw_head];
++    if (len > cap) len = cap;
++    memcpy(f, net_sw_frames[net_sw_head], len);
++    net_sw_head = (net_sw_head + 1) % NET_SW_FRAMES;
++    net_sw_count--;
++    return (int)len;
++}
++
++/* Boot-time contiguous DMA reservation. Must run early (start_c, before the
++ * first guest is created): allocates NET_DMA_PAGES Page caps in ONE retype
++ * window from an untouched RAM untyped, verifies physical contiguity with
++ * X86PageGetAddress (label 41, derived from the verified F2 label map:
++ * PageUnmap=40, ASIDPoolAssign=43, IOPortIssue=44 => no IOMMU/VTX slots),
++ * then maps them into the root vspace at NET_DMA_VA. Any failure leaves the
++ * shell fully bootable and only disables networking, loudly logged. */
++int plat_net_reserve_dma(void)
++{
++    int best = -1; uint64_t bestoff = ~0ULL;
++    for (int i = 0; i < nuts; i++) {
++        if (uts[i].is_device) continue;
++        uint64_t tot = 1ULL << uts[i].size_bits;
++        uint64_t off = (uts[i].offset + 4095) & ~4095ULL;
++        if (uts[i].size_bits < 18) continue;
++        if (off + (uint64_t)NET_DMA_PAGES * 4096 > tot) continue;
++        if (off < bestoff) { bestoff = off; best = i; }
++    }
++    if (best < 0) { plat_log("[net] BLOCKED no untyped fits %d-page DMA window\n", NET_DMA_PAGES); return -1; }
++    word base = slot_alloc();
++    if (!base) { plat_log("[net] BLOCKED no slot for DMA base\n"); return -1; }
++    for (int k = 1; k < NET_DMA_PAGES; k++) {
++        word s = slot_alloc();
++        if (s != base + (word)k) { plat_log("[net] BLOCKED DMA slots not consecutive k=%d base=%lu got=%lu\n", k, base, s); return -1; }
++    }
++    word caps[1] = { ROOT_CNODE_CAP }; word out[4];
++    word mrs[6] = { 8 /*Page*/, 12, 0, 0, base, NET_DMA_PAGES };
++    int e = invoke(uts[best].cap, 1 /*UntypedRetype*/, mrs, 6, caps, 1, out);
++    if (e) { plat_log("[net] BLOCKED DMA retype window err=%d untyped=%lu bits=%u off=%lu\n", e, uts[best].cap, uts[best].size_bits, bestoff); return -1; }
++    uts[best].offset = (uint32_t)(bestoff + (uint64_t)NET_DMA_PAGES * 4096);
++    uint64_t p0 = 0;
++    for (int k = 0; k < NET_DMA_PAGES; k++) {
++        e = invoke(base + (word)k, 41 /*X86PageGetAddress*/, 0, 0, 0, 0, out);
++        uint64_t pa = out[0];
++        if (e || (k && pa != p0 + (uint64_t)k * 4096)) {
++            plat_log("[net] BLOCKED DMA GetAddress k=%d err=%d pa=%lx p0=%lx (label41 wrong or untyped noncontiguous)\n", k, e, pa, p0);
++            return -1;
++        }
++        if (!k) p0 = pa;
++    }
++    for (int k = 0; k < NET_DMA_PAGES; k++) {
++        uint64_t va = NET_DMA_VA + (uint64_t)k * 4096;
++        int te = ensure_tables(&root_vspace_holder, va);
++        if (te) { plat_log("[net] BLOCKED DMA ensure_tables k=%d err=%d\n", k, te); return -1; }
++        word pcaps[1] = { ROOT_VSPACE_CAP };
++        word pm[3] = { va, 15, 0 };
++        e = invoke(base + (word)k, 39 /*Page_Map*/, pm, 3, pcaps, 1, out);
++        if (e) { plat_log("[net] BLOCKED DMA Page_Map k=%d err=%d va=%lx\n", k, e, va); return -1; }
++    }
++    net_dma_va = (uint8_t *)(uintptr_t)NET_DMA_VA;
++    net_dma_pa = p0;
++    memset(net_dma_va, 0, (uint64_t)NET_DMA_PAGES * 4096);
++    net_dma_ready = 1;
++    plat_log("[net] DMA reserved pages=%d slots=[%lu,%lu) untyped_cap=%lu paddr0=0x%lx vaddr=0x%lx\n",
++             NET_DMA_PAGES, base, base + NET_DMA_PAGES, uts[best].cap, p0, NET_DMA_VA);
++    return 0;
++}
++
++static int net_ensure_dev(void)
++{
++    if (net_dev_state == 1) return 0;
++    if (net_dev_state == -1) return -NET_E_ENODEV;
++    plat_log("[net] init start (PCI scan + virtio-net legacy, polling)\n");
++    if (net_issue_ioport(0xCF8, 0xCFF, &net_pci_cap)) { net_dev_state = -1; return -NET_E_ENODEV; }
++    uint32_t found_dev = 0xffffffffu, bar0 = 0, cmd = 0; int found = 0;
++    for (uint32_t dev = 0; dev < 32; dev++) {
++        uint32_t id = net_pci_read32(dev, 0);
++        if ((id & 0xffffu) != 0x1af4u) continue;
++        uint32_t device = (id >> 16) & 0xffffu;
++        uint32_t bb0 = net_pci_read32(dev, 0x10);
++        plat_log("[net] PCI %u:0 1af4:%x BAR0=0x%x cmd=0x%x\n", dev, device, bb0, net_pci_read32(dev, 0x04) & 0xffffu);
++        if (device == 0x1000u && !found) { found = 1; found_dev = dev; bar0 = bb0; cmd = net_pci_read32(dev, 0x04); }
++    }
++    if (!found) { plat_log("[net] BLOCKED no virtio-net legacy 1af4:1000 on PCI bus\n"); net_dev_state = -1; return -NET_E_ENODEV; }
++    net_bar_base = (uint16_t)(bar0 & ~3u);
++    if (net_issue_ioport(net_bar_base, net_bar_base + 0xff, &net_bar_cap)) { net_dev_state = -1; return -NET_E_ENODEV; }
++    net_pci_write32(found_dev, 0x04, cmd | 0x7u); /* IO + MEM + BUSMASTER */
++    plat_log("[net] virtio-net dev=%u BAR0io=0x%x pci_cap=%lu bar_cap=%lu cmd_now=0x%x\n",
++             found_dev, net_bar_base, net_pci_cap, net_bar_cap, net_pci_read32(found_dev, 0x04) & 0xffffu);
++    if (!net_dma_ready) { plat_log("[net] BLOCKED DMA not reserved at boot (see reserve log)\n"); net_dev_state = -1; return -NET_E_ENODEV; }
++    vnl_io_ops_t io = { .ctx = NULL, .in32 = bar_in32, .in16 = bar_in16, .in8 = bar_in8,
++                        .out32 = bar_out32, .out16 = bar_out16, .out8 = bar_out8 };
++    uint8_t mac[6];
++    int vr = vnl_init(&net_vdev, &io, net_dma_va, net_dma_pa, (uint64_t)NET_DMA_PAGES * 4096, mac);
++    plat_log("[net] LINK vnl_init=%d features=0x%x qnum_rx=%u qnum_tx=%u mac=%02x:%02x:%02x:%02x:%02x:%02x dma_needed=0x%x\n",
++             vr, net_vdev.host_features, net_vdev.qnum_rx, net_vdev.qnum_tx,
++             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], (unsigned)vnl_dma_size_needed());
++    if (vr) { net_dev_state = -1; return -NET_E_ENODEV; }
++    memset(&net_cfg, 0, sizeof(net_cfg));
++    net_cfg.ip = tcpip_parse_ipv4("10.0.2.15");
++    net_cfg.netmask = tcpip_parse_ipv4("255.255.255.0");
++    net_cfg.gateway = tcpip_parse_ipv4("10.0.2.2");
++    net_cfg.dns = tcpip_parse_ipv4("10.0.2.3");
++    memcpy(net_cfg.mac, mac, 6);
++    tcpip_stack_init(&net_st, &net_cfg);
++    tcpip_stack_init(&net_dns_st, &net_cfg);
++    net_conn_init(&net_conn, &net_st, drv_tx, drv_rx, NULL);
++    net_conn.idle_rounds = 3000;
++    net_dev_state = 1;
++    plat_log("[net] LINK ok ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3\n");
++    return 0;
++}
++
++static struct netsock *net_sock_get(int slot)
++{ if (slot < 0 || slot >= NET_MAX_SOCK || !netsocks[slot].used) return 0; return &netsocks[slot]; }
++
++int plat_net_sock_open(int type, int nonblock, int *slot_out)
++{
++    int slot = -1;
++    for (int i = 0; i < NET_MAX_SOCK; i++) if (!netsocks[i].used) { slot = i; break; }
++    if (slot < 0) return -NET_E_EMFILE;
++    if (type == 1 && net_tcp_owner >= 0) {
++        plat_log("[net] socket STREAM refused EMFILE (single TCP conn, owner=%d)\n", net_tcp_owner);
++        return -NET_E_EMFILE;
++    }
++    int e = net_ensure_dev();
++    if (e) return e;
++    memset(&netsocks[slot], 0, sizeof(netsocks[slot]));
++    netsocks[slot].used = 1; netsocks[slot].type = type; netsocks[slot].nonblock = nonblock;
++    if (type == 1) net_tcp_owner = slot;
++    *slot_out = slot;
++    plat_log("[net] socket type=%d slot=%d nonblock=%d\n", type, slot, nonblock);
++    return 0;
++}
++
++int plat_net_sock_release(int slot)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return 0;
++    if (s->type == 1 && net_tcp_owner == slot) {
++        if (s->connected) {
++            plat_log("[net] release slot=%d closing TCP (was %s)\n", slot, net_conn_error(&net_conn));
++            net_close(&net_conn);
++        }
++        net_tcp_owner = -1;
++    }
++    memset(s, 0, sizeof(*s));
++    return 0;
++}
++
++int plat_net_bind(int slot, uint32_t ip, uint16_t port)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    s->lport = port;
++    char b[20]; net_fmt_ip(ip, b, sizeof(b));
++    plat_log("[net] bind slot=%d %s:%u\n", slot, b, port);
++    return 0;
++}
++
++static int net_map_conn_err(const char *err, int is_connect)
++{
++    if (err && strstr(err, "arp")) return NET_E_HOSTUNREACH;
++    if (err && strstr(err, "rst")) return is_connect ? NET_E_CONNREFUSED : NET_E_CONNRESET;
++    return is_connect ? NET_E_TIMEDOUT : NET_E_TIMEDOUT;
++}
++
++int plat_net_connect(int slot, uint32_t ip, uint16_t port)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    char b[20]; net_fmt_ip(ip, b, sizeof(b));
++    if (s->type == 2) { s->rip = ip; s->rport = port; s->has_remote = 1; plat_log("[net] connect DGRAM slot=%d -> %s:%u\n", slot, b, port); return 0; }
++    if (s->connected) return -NET_E_EISCONN;
++    int e = net_ensure_dev(); if (e) return e;
++    /* fresh stack per connection: tcpip_min is single-socket, no reuse state.
++     * W2 fix (boot2 diag): tcpip_stack_init resets next_ephemeral to 49152 and
++     * tcpip_tcp_connect derives ISS=0x1000+local_port deterministically, so a
++     * second connect to the same peer reuses the exact tuple+ISS of the first
++     * and slirp treats the SYN as a retransmission of the TIME_WAIT conn.
++     * Preserve/increment the ephemeral counter across stack reinits. */
++    { uint16_t saved_eph = net_st.next_ephemeral;
++      tcpip_stack_init(&net_st, &net_cfg);
++      if (saved_eph >= 49152) net_st.next_ephemeral = saved_eph; }
++    net_conn_init(&net_conn, &net_st, drv_tx, drv_rx, NULL);
++    net_conn.idle_rounds = 3000;
++    plat_log("[net] connect STREAM slot=%d -> %s:%u (ARP+SYN)\n", slot, b, port);
++    int r = net_connect_tcp(&net_conn, ip, port);
++    if (r == 0) {
++        s->connected = 1; s->rip = ip; s->rport = port; s->has_remote = 1;
++        s->rd_closed = s->wr_closed = 0;
++        plat_log("[net] TCP ESTABLISHED slot=%d local_port=%u rx_frames=%u tx_frames=%u arp=%u gw_mac_known=%d\n",
++                 slot, net_st.sock.local_port, net_st.rx_frames, net_st.tx_frames, net_st.rx_arp, net_st.gateway_mac_known);
++        return 0;
++    }
++    int en = net_map_conn_err(net_conn_error(&net_conn), 1);
++    plat_log("[net] connect FAIL slot=%d r=%d err=%s -> errno=%d stack=%s rx=%u arp=%u\n",
++             slot, r, net_conn_error(&net_conn), -en, tcpip_last_error(&net_st), net_st.rx_frames, net_st.rx_arp);
++    return -en;
++}
++
++/* DNS-over-UDP emulation: parse guest query, resolve with F5 dns_resolve_a
++ * on the dedicated dns stack, queue a synthetic response datagram. */
++static int net_dns_emu(struct netsock *s, const unsigned char *q, uint64_t len, uint32_t ip, uint16_t port)
++{
++    if (port != 53 || ip != net_cfg.dns) {
++        plat_log("[net] DGRAM to non-DNS %lx:%u unsupported (DNS emu only)\n", (uint64_t)ip, port);
++        return -NET_E_NOTSUPP;
++    }
++    if (len < 12) return -NET_E_INVAL;
++    int qd = ((int)q[4] << 8) | q[5];
++    if (qd < 1) return -NET_E_INVAL;
++    char name[256]; int ni = 0; uint64_t off = 12;
++    while (off < len && q[off]) {
++        int ll = q[off++];
++        if (ll > 63 || off + (uint64_t)ll > len || ni + ll + 1 >= (int)sizeof(name)) return -NET_E_INVAL;
++        if (ni) name[ni++] = '.';
++        for (int i = 0; i < ll; i++) name[ni++] = (char)q[off++];
++    }
++    name[ni] = 0;
++    off++; /* NUL label */
++    if (off + 4 > len) return -NET_E_INVAL;
++    unsigned qtype = ((unsigned)q[off] << 8) | q[off + 1];
++    uint64_t qend = off + 4;
++    uint16_t id = (uint16_t)(((unsigned)q[0] << 8) | q[1]);
++    plat_log("[net] DNS-EMU query id=0x%x name=%s qtype=%u -> resolving via F5\n", id, name, qtype);
++    uint8_t *resp = s->dns_resp;
++    memset(resp, 0, 64);
++    resp[0] = q[0]; resp[1] = q[1];
++    int an = 0; uint16_t flags = 0x8180;
++    if (qtype == 1) {
++        uint32_t addr = 0; dns_a_result_t dr;
++        int ok = dns_resolve_a(&net_dns_st, name, net_cfg.dns, drv_tx, drv_rx, NULL, &addr, 3000, &dr);
++        char b[20]; net_fmt_ip(addr, b, sizeof(b));
++        plat_log("[net] DNS stage %s -> %s ok=%d rcode=%u err=%s\n", name, b, ok, dr.rcode, dr.error[0] ? dr.error : "-");
++        if (!ok) { flags = 0x8183; }
++        else {
++            an = 1;
++            memcpy(resp, q, qend);
++            uint64_t a = qend;
++            resp[a++] = 0xC0; resp[a++] = 0x0C;
++            resp[a++] = 0; resp[a++] = 1; resp[a++] = 0; resp[a++] = 1;
++            resp[a++] = 0; resp[a++] = 0; resp[a++] = 0; resp[a++] = 60;
++            resp[a++] = 0; resp[a++] = 4;
++            resp[a++] = (uint8_t)(addr >> 24); resp[a++] = (uint8_t)(addr >> 16);
++            resp[a++] = (uint8_t)(addr >> 8); resp[a++] = (uint8_t)addr;
++            resp[2] = (uint8_t)(flags >> 8); resp[3] = (uint8_t)flags;
++            resp[6] = 0; resp[7] = 1;
++            s->dns_len = (int)a;
++            s->rip = ip; s->rport = port; s->has_remote = 1;
++            return (int)len;
++        }
++    } else {
++        plat_log("[net] DNS-EMU qtype=%u answered NODATA (an=0) so resolver falls back to A\n", qtype);
++    }
++    memcpy(resp, q, qend);
++    resp[2] = (uint8_t)(flags >> 8); resp[3] = (uint8_t)flags;
++    resp[6] = 0; resp[7] = 0;
++    s->dns_len = (int)qend;
++    s->rip = ip; s->rport = port; s->has_remote = 1;
++    return (int)len;
++}
++
++int plat_net_sendto(int slot, const unsigned char *buf, uint64_t len,
++                    uint32_t ip, uint16_t port, int has_dest, int nonblock)
++{
++    (void)nonblock;
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    if (s->type == 2) {
++        uint32_t dip = has_dest ? ip : s->rip;
++        uint16_t dport = has_dest ? port : s->rport;
++        if (!has_dest && !s->has_remote) return -89; /* EDESTADDRREQ */
++        return net_dns_emu(s, buf, len, dip, dport);
++    }
++    if (s->wr_closed) return -NET_E_PIPE;
++    if (!s->connected) {
++        if (!has_dest) return -NET_E_NOTCONN;
++        int e = plat_net_connect(slot, ip, port);
++        if (e) return e;
++    } else if (has_dest && (ip != s->rip || port != s->rport)) {
++        return -NET_E_EISCONN;
++    }
++    if (len == 0) return 0;
++    int r = net_send_all(&net_conn, buf, (size_t)len);
++    if (r < 0) {
++        int en = net_map_conn_err(net_conn_error(&net_conn), 0);
++        plat_log("[net] send FAIL slot=%d len=%lu r=%d err=%s -> errno=%d\n", slot, len, r, net_conn_error(&net_conn), -en);
++        return -en;
++    }
++    plat_log("[net] send slot=%d len=%lu ok\n", slot, len);
++    return (int)len;
++}
++
++int plat_net_recvfrom(int slot, unsigned char *buf, uint64_t len, int nonblock,
++                      uint32_t *src_ip, uint16_t *src_port)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    if (s->type == 2) {
++        if (s->dns_len <= 0) return -NET_E_AGAIN;
++        uint64_t n = len < (uint64_t)s->dns_len ? len : (uint64_t)s->dns_len;
++        memcpy(buf, s->dns_resp, n);
++        s->dns_len = 0;
++        if (src_ip) *src_ip = s->rip;
++        if (src_port) *src_port = s->rport;
++        plat_log("[net] recvfrom DGRAM slot=%d n=%lu\n", slot, n);
++        return (int)n;
++    }
++    if (s->rd_closed) return 0;
++    if (len == 0) return 0;
++    int r = net_recv(&net_conn, buf, (size_t)len);
++    if (r >= 0) {
++        plat_log("[net] recv slot=%d n=%d (eof=%d fin=%d)\n", slot, r, r == 0, net_st.sock.fin_received);
++        if (src_ip) *src_ip = s->rip;
++        if (src_port) *src_port = s->rport;
++        return r;
++    }
++    if (r == -1) { plat_log("[net] recv RST slot=%d err=%s\n", slot, net_conn_error(&net_conn)); return -NET_E_CONNRESET; }
++    plat_log("[net] recv timeout slot=%d nonblock=%d err=%s\n", slot, nonblock, net_conn_error(&net_conn));
++    return nonblock ? -NET_E_AGAIN : -NET_E_TIMEDOUT;
++}
++
++int plat_net_shutdown(int slot, int how)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    plat_log("[net] shutdown slot=%d how=%d connected=%d\n", slot, how, s->connected);
++    if (how == 0) { s->rd_closed = 1; return 0; }
++    if (s->type == 1 && s->connected && !s->wr_closed) {
++        uint8_t frame[TCPIP_FRAME_MAX];
++        size_t flen = tcpip_tcp_close(&net_st, frame, sizeof(frame));
++        if (flen) drv_tx(frame, flen, NULL);
++        plat_log("[net] shutdown WR FIN sent flen=%u state=%s\n", (unsigned)flen, tcpip_tcp_state_name(net_st.sock.state));
++    }
++    if (how == 1) s->wr_closed = 1;
++    if (how == 2) { s->wr_closed = 1; s->rd_closed = 1; }
++    return 0;
++}
++
++int plat_net_poll(int slot, int *readable, int *writable, int *hup)
++{
++    struct netsock *s = net_sock_get(slot);
++    *readable = *writable = *hup = 0;
++    if (!s) return -NET_E_NOTSOCK;
++    if (s->type == 2) { *readable = s->dns_len > 0; *writable = 1; return 0; }
++    if (net_tcp_owner == slot && s->connected) {
++        net_pump_once(&net_conn);
++        net_pump_once(&net_conn);
++        *readable = net_poll_readable(&net_conn) && !s->rd_closed;
++        *hup = net_st.sock.fin_received && !tcpip_tcp_has_data(&net_st);
++        *writable = !s->wr_closed && net_st.sock.tx_len == 0 &&
++                    (net_st.sock.state == TCPIP_TCP_ESTABLISHED || net_st.sock.state == TCPIP_TCP_FIN_WAIT);
++    }
++    return 0;
++}
++
++int plat_net_getpeer(int slot, uint32_t *ip, uint16_t *port)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    if (!s->has_remote && !s->connected) return -NET_E_NOTCONN;
++    *ip = s->rip; *port = s->rport;
++    return 0;
++}
++int plat_net_getsockname(int slot, uint32_t *ip, uint16_t *port)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    *ip = net_dev_state == 1 ? net_cfg.ip : 0;
++    *port = s->lport ? s->lport : (s->connected ? net_st.sock.local_port : 0);
++    return 0;
++}
++
++/* ---- W2 TLS: F5 tls_client (OpenSSL mem-BIO) over the same net_conn ---- *
++ * Exposed to the guest only through the private dispatcher syscall 9999
++ * (see syscall_core.c): the guest passes ip/port/sni/path and gets the
++ * decrypted HTTP body back. Chain + hostname verification is enforced
++ * (verify_peer=true, embedded self-signed CA generated for this test).
++ * ENTROPY WARNING: the freestanding OpenSSL stubs derive randomness from
++ * rdtsc+xorshift (F5 documented demo entropy) and time is a fixed build
++ * timestamp. Handshakes complete, but this must NEVER protect real keys. */
++#if defined(W2_WITH_TLS) && W2_WITH_TLS
++void f5_tls_debug(const char *s) { plat_log("[net-TLS] %s\n", s); }
++
++static uint8_t f5_tls_block[4096] __attribute__((aligned(4096)));
++static int f5_cpu_has_fsgsbase(void)
++{
++    uint32_t eax, ebx, ecx, edx;
++    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(7), "c"(0));
++    return (ebx >> 9) & 1;
++}
++static int f5_setup_fake_tls(void)
++{
++    /* Boot6/7/8 finding: QEMU TCG does not report CPUID.7.0:EBX9 for either
++     * Nehalem or qemu64 models here, yet F5's PD executed wrfsbase fine on
++     * this same QEMU (their cpu line qemu64,+fsgsbase, no CPUID gate). The
++     * gate therefore false-negatives; proceed as F5 did and let the log
++     * show the outcome (first-build kernel has CONFIG_FSGSBASE_MSR=1 and
++     * INST disabled, so a #UD here is a hard kernel-config blocker). */
++    plat_log("[net] TLS wrfsbase attempt (cpuid.7 ebx9=%d; F5 pattern, no gate)\n", f5_cpu_has_fsgsbase());
++    uint64_t *tp = (uint64_t *)f5_tls_block;
++    tp[0] = (uint64_t)(uintptr_t)f5_tls_block;
++    tp[0x28/8] = 0x5f5f13579bdf2468ULL;
++    __asm__ volatile("wrfsbase %0" :: "r"((uint64_t)(uintptr_t)f5_tls_block) : "memory");
++    plat_log("[net] TLS fake TCB installed (fs canary page, F5 PD pattern)\n");
++    return 0;
++}
++
++int plat_net_tls_http_get(uint32_t ip, uint16_t port, const char *sni, const char *path,
++                          char *out, uint64_t cap, int *status_out, int *blen_out)
++{
++    char b[20]; net_fmt_ip(ip, b, sizeof(b));
++    *status_out = 0; *blen_out = 0;
++    if (out && cap) out[0] = 0;
++    if (net_tcp_owner >= 0) {
++        plat_log("[net] TLS refused EBUSY: guest TCP socket slot=%d owns the single connection\n", net_tcp_owner);
++        return -16; /* EBUSY */
++    }
++    if (f5_setup_fake_tls()) return -95; /* EOPNOTSUPP */
++    int e = net_ensure_dev(); if (e) return e;
++    { uint16_t saved_eph = net_st.next_ephemeral;
++      tcpip_stack_init(&net_st, &net_cfg);
++      if (saved_eph >= 49152) net_st.next_ephemeral = saved_eph; }
++    net_conn_init(&net_conn, &net_st, drv_tx, drv_rx, NULL);
++    net_conn.idle_rounds = 3000;
++    plat_log("[net] TLS tcp connect -> %s:%u sni=%s path=%s (verify=on)\n", b, port, sni, path);
++    int r = net_connect_tcp(&net_conn, ip, port);
++    if (r) {
++        int en = net_map_conn_err(net_conn_error(&net_conn), 1);
++        plat_log("[net] TLS tcp connect FAIL r=%d err=%s errno=%d\n", r, net_conn_error(&net_conn), -en);
++        return -en;
++    }
++    plat_log("[net] TLS TCP ESTABLISHED local_port=%u, calling tls_http_get (OpenSSL handshake)\n", net_st.sock.local_port);
++    char err[256]; size_t blen = 0;
++    int st = tls_http_get(&net_conn, sni, f5_tls_ca_pem, f5_tls_ca_pem_len, true,
++                          sni, path, out, (size_t)cap, &blen, err, sizeof(err));
++    plat_log("[net] TLS result status=%d blen=%u err=%s\n", st, (unsigned)blen, err[0] ? err : "-");
++    net_close(&net_conn);
++    if (st <= 0) return -5; /* EIO; exact OpenSSL error is in the log line above */
++    *status_out = st; *blen_out = (int)blen;
++    return 0;
++}
++#else
++int plat_net_tls_http_get(uint32_t ip, uint16_t port, const char *sni, const char *path,
++                          char *out, uint64_t cap, int *status_out, int *blen_out)
++{ (void)ip; (void)port; (void)sni; (void)path; (void)out; (void)cap; *status_out = 0; *blen_out = 0; return -38; }
++#endif
++
+ /* ---------- process objects ---------- */
+ #define CHILD_CNODE_BITS 5
+ static word fault_ep_cap_obj;
+@@ -1133,6 +1822,9 @@
+             LOG("[boot] serial COM1 ready (IOPort)\n");
+         }
+     }
++    /* W2: reserve contiguous DMA for virtio-net NOW, before any guest object
++     * allocations fragment the slot/untyped space (nonfatal if it fails). */
++    plat_net_reserve_dma();
+     core_init();
+     /* pin priorities: root dispatcher highest, guests below (reply-cap race) */
+     {
+@@ -1291,7 +1983,7 @@
+         "mov %r12, %rdi\n"
+         "call start_c\n"
+         "1: jmp 1b\n"
+-        ".section .bss\n.align 16\nroot_stack_bottom: .skip 131072\nroot_stack_top:\n"
++        ".section .bss\n.align 16\nroot_stack_bottom: .skip 1048576\nroot_stack_top:\n"
+         ".section .data\n.align 8\n"
+         ".globl init_rsp_saved\ninit_rsp_saved: .skip 8\n"
+         ".globl init_rsp_magic\ninit_rsp_magic: .skip 8\n"
+--- a/src/syscall_core.c
++++ b/src/syscall_core.c
+@@ -98,6 +98,19 @@
+ 
+ #define ERR_ROFS 30
+ 
++/* W2 socket errnos */
++#define ERR_NOTSOCK 88
++#define ERR_DESTADDRREQ 89
++#define ERR_NOPROTOOPT 92
++#define ERR_PROTONOSUP 93
++#define ERR_AFNOTSUP 97
++#define ERR_CONNRESET 104
++#define ERR_EISCONN 106
++#define ERR_NOTCONN 107
++#define ERR_TIMEDOUT 110
++#define ERR_CONNREFUSED 111
++#define ERR_HOSTUNREACH 113
++
+ 
+ 
+ /* platform externs defined in root_main.c */
+@@ -588,6 +601,10 @@
+ 
+     if (of->kind == FD_PIPE_W && of->pipe_id < MAX_PIPES) { if (pipes[of->pipe_id].writers > 0) pipes[of->pipe_id].writers--; }
+ 
++    /* W2: last reference to a socket fd -> release the bridge slot
++     * (sends TCP FIN if it owned the single connection). */
++    if (of->kind == FD_SOCK) { plat_net_sock_release((int)of->pipe_id); }
++
+     xs_memset(of, 0, sizeof(*of));
+ 
+ }
+@@ -718,6 +735,8 @@
+ 
+ {
+ 
++    if (of->kind == FD_SOCK) return 1;
++
+     if (of->kind == FD_SERIAL_IN || of->kind == FD_SERIAL_OUT) return 1;
+ 
+     if (of->kind == FD_PIPE_W) return 0;
+@@ -730,6 +749,8 @@
+ 
+ {
+ 
++    if (of->kind == FD_SOCK) return 1;
++
+     if (of->kind == FD_SERIAL_IN || of->kind == FD_SERIAL_OUT) return 1;
+ 
+     if (of->kind == FD_PIPE_R) return 0;
+@@ -804,6 +825,13 @@
+ 
+     *err_out = 0;
+ 
++    /* W2: read() on a socket == recv() through the F5 bridge */
++    if (of->kind == FD_SOCK) {
++        int r = plat_net_recvfrom((int)of->pipe_id, buf, len, (of->flags & O_NONBLOCK) ? 1 : 0, 0, 0);
++        if (r < 0) { *err_out = r; return -1; }
++        return r;
++    }
++
+     switch (of->kind) {
+ 
+     case FD_SERIAL_IN: case FD_SERIAL_OUT:
+@@ -870,6 +898,13 @@
+ 
+     *err_out = 0;
+ 
++    /* W2: write() on a socket == send() through the F5 bridge */
++    if (of->kind == FD_SOCK) {
++        int r = plat_net_sendto((int)of->pipe_id, buf, len, 0, 0, 0, (of->flags & O_NONBLOCK) ? 1 : 0);
++        if (r < 0) { *err_out = r; return -1; }
++        return r;
++    }
++
+     switch (of->kind) {
+ 
+     case FD_SERIAL_IN: case FD_SERIAL_OUT:
+@@ -1348,6 +1383,36 @@
+ 
+ 
+ 
++/* ---------- W2 socket helpers (sockaddr_in / msghdr over guest memory) ---------- */
++static unsigned char sock_msgbuf[4096];
++static char sock_tls_body[8192];
++
++static int sock_read_addr(struct proc *p, uint64_t addr, uint64_t len, uint32_t *ip_out, uint16_t *port_out)
++{
++    if (!addr) return -ERR_FAULT;
++    if (len < 8) return -ERR_INVAL;
++    unsigned char b[16];
++    if (gmem_read(p, addr, b, sizeof(b)) < 0) return -ERR_FAULT;
++    unsigned fam = b[0] | ((unsigned)b[1] << 8);
++    if (fam != 2 && fam != 0) return -ERR_AFNOTSUP;
++    *port_out = (uint16_t)(((unsigned)b[2] << 8) | b[3]);
++    *ip_out = ((uint32_t)b[4] << 24) | ((uint32_t)b[5] << 16) | ((uint32_t)b[6] << 8) | b[7];
++    return 0;
++}
++
++static int sock_write_addr(struct proc *p, uint64_t addr, uint64_t lenptr, uint32_t ip, uint16_t port)
++{
++    unsigned char b[16];
++    xs_memset(b, 0, sizeof(b));
++    b[0] = 2; /* AF_INET LE */
++    b[2] = (unsigned char)(port >> 8); b[3] = (unsigned char)port;
++    b[4] = (unsigned char)(ip >> 24); b[5] = (unsigned char)(ip >> 16);
++    b[6] = (unsigned char)(ip >> 8); b[7] = (unsigned char)ip;
++    if (addr && gmem_write(p, addr, b, sizeof(b)) < 0) return -ERR_FAULT;
++    if (lenptr) { uint32_t l = 16; if (gmem_write(p, lenptr, &l, 4) < 0) return -ERR_FAULT; }
++    return 0;
++}
++
+ /* ---------- main dispatch ---------- */
+ 
+ long syscall_dispatch(struct proc *p, struct uregs *r, int *action)
+@@ -1404,9 +1469,11 @@
+ 
+         if (nfds < 0 || nfds > 1024) return -ERR_INVAL;
+ 
++        int sock_spins = 0;
++
+         for (;;) {
+ 
+-            int ready = 0; int any_serial_in = 0;
++            int ready = 0; int any_serial_in = 0; int any_sock = 0;
+ 
+             for (int i = 0; i < nfds; i++) {
+ 
+@@ -1432,6 +1499,8 @@
+ 
+                 else if (of->kind == FD_PIPE_R) { struct pipeobj *pp = &pipes[of->pipe_id]; if (pp->count) rev |= 1; if (pp->writers == 0) rev |= 0x10; }
+ 
++                else if (of->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; any_sock = 1; plat_net_poll((int)of->pipe_id, &rd, &wr, &hu); if ((ev & 1) && rd) rev |= 1; if ((ev & 4) && wr) rev |= 4; if ((ev & 0x10) && hu) rev |= 0x10; if (hu && !rd) rev |= 0x11; }
++
+                 else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; if (pp->readers == 0) rev |= 8; else rev |= 4; }
+ 
+                 *(short *)(pf + 6) = rev;
+@@ -1464,6 +1533,11 @@
+ 
+                 for (int spin = 0; spin < 5000; spin++) { plat_yield(); if (any_serial_in && plat_serial_data_ready()) break; }
+ 
++                /* W2: socket poll with finite timeout: re-pump a bounded
++                 * number of rounds (no wall clock while guest is blocked),
++                 * then report timeout 0 like other approximated waits. */
++                if (any_sock && ++sock_spins <= 12) continue;
++
+                 return 0;
+ 
+             }
+@@ -1480,6 +1554,8 @@
+ 
+             plat_yield();
+ 
++            if (any_sock && ++sock_spins <= 2000) { plat_yield(); continue; } /* W2: block-poll socket */
++
+             return 0; /* non-serial infinite poll: spurious wakeup (EINTR-like via 0) */
+ 
+         }
+@@ -1978,6 +2054,8 @@
+ 
+                     else if (of->kind == FD_PIPE_R && (pipes[of->pipe_id].count || pipes[of->pipe_id].writers == 0)) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; }
+ 
++                    else if (of->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; plat_net_poll((int)of->pipe_id, &rd, &wr, &hu); if (rd || hu) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; } }
++
+                 }
+ 
+                 if (has_w && bit_is_set(wset, fd) && of) { wout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; }
+@@ -2222,6 +2300,248 @@
+ 
+     }
+ 
++    case 41: { /* W2 socket(domain,type,protocol) */
++        int domain = (int)a1, type = (int)a2, proto = (int)a3;
++        plat_log("[disp] socket pid=%d domain=%d type=%d proto=%d\n", p->pid, domain, type, proto);
++        if (domain != 2) return -ERR_AFNOTSUP;
++        int base = type & 0xf;
++        int nonblock = (type & 0x800) ? 1 : 0;
++        int cloexec = (type & 0x80000) ? 1 : 0;
++        if (base != 1 && base != 2) return -ERR_PROTONOSUP;
++        if (proto && !((base == 1 && proto == 6) || (base == 2 && proto == 17))) return -ERR_PROTONOSUP;
++        struct openfile *of = of_alloc(); if (!of) return -ERR_NFILE;
++        int slot = -1;
++        int e = plat_net_sock_open(base, nonblock, &slot);
++        if (e) { xs_memset(of, 0, sizeof(*of)); return e; }
++        of->kind = FD_SOCK; of->pipe_id = (uint32_t)slot; of->pos = (uint64_t)base; /* pos reuses as sock type */
++        of->flags = 2 | (nonblock ? O_NONBLOCK : 0);
++        int fd = fd_install(p, of, cloexec);
++        if (fd < 0) { plat_net_sock_release(slot); xs_memset(of, 0, sizeof(*of)); return fd; }
++        plat_log("[disp] socket pid=%d -> fd=%d slot=%d type=%d\n", p->pid, fd, slot, base);
++        return fd;
++    }
++
++    case 42: { /* W2 connect(fd,addr,len) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        uint32_t ip = 0; uint16_t port = 0;
++        int e = sock_read_addr(p, a2, a3, &ip, &port);
++        if (e) return e;
++        return plat_net_connect((int)of->pipe_id, ip, port);
++    }
++
++    case 43: { /* W2 accept: listening sockets are not implemented (F5 tcpip_min is client-only) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        plat_log("[disp] accept pid=%d fd=%d NOTSUP (client-only stack)\n", p->pid, (int)a1);
++        return -ERR_NOSUP;
++    }
++
++    case 44: { /* W2 sendto(fd,buf,len,flags,dest,destlen) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        if (a4 & 2) return -ERR_NOSUP; /* MSG_PEEK nonsense on send */
++        uint32_t ip = 0; uint16_t port = 0; int has_dest = 0;
++        if (a5) { int e = sock_read_addr(p, a5, a6, &ip, &port); if (e) return e; has_dest = 1; }
++        int nonblock = ((of->flags & O_NONBLOCK) || (a4 & 0x40)) ? 1 : 0;
++        uint64_t total = a3, done = 0;
++        while (done < total) {
++            uint64_t chunk = total - done; if (chunk > sizeof(bounce)) chunk = sizeof(bounce);
++            if (gmem_read(p, a2 + done, bounce, chunk) < 0) return done ? (long)done : -ERR_FAULT;
++            int r = plat_net_sendto((int)of->pipe_id, bounce, chunk, ip, port, has_dest, nonblock);
++            if (r < 0) return done ? (long)done : r;
++            done += (uint64_t)r;
++            if ((uint64_t)r < chunk) break;
++        }
++        return (long)done;
++    }
++
++    case 45: { /* W2 recvfrom(fd,buf,len,flags,src,srclen) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        if (a4 & 2) { plat_log("[disp] recvfrom MSG_PEEK pid=%d NOTSUP\n", p->pid); return -ERR_NOSUP; }
++        int nonblock = ((of->flags & O_NONBLOCK) || (a4 & 0x40)) ? 1 : 0;
++        uint64_t total = a3, done = 0;
++        uint32_t sip = 0; uint16_t sport = 0;
++        while (done < total) {
++            uint64_t chunk = total - done; if (chunk > sizeof(bounce)) chunk = sizeof(bounce);
++            int r = plat_net_recvfrom((int)of->pipe_id, bounce, chunk, nonblock, &sip, &sport);
++            if (r < 0) return done ? (long)done : r;
++            if (r == 0) break;
++            if (gmem_write(p, a2 + done, bounce, (uint64_t)r) < 0) return done ? (long)done : -ERR_FAULT;
++            done += (uint64_t)r;
++            if ((uint64_t)r < chunk) break;
++        }
++        if (done || total == 0) { int e = sock_write_addr(p, a5, a6, sip, sport); if (e && done) return e; }
++        return (long)done;
++    }
++
++    case 46: { /* W2 sendmsg(fd,msg,flags) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        unsigned char mh[56];
++        if (gmem_read(p, a2, mh, sizeof(mh)) < 0) return -ERR_FAULT;
++        uint64_t msg_name = *(uint64_t *)mh;
++        int namelen = *(int32_t *)(mh + 8);
++        uint64_t iovptr = *(uint64_t *)(mh + 16);
++        uint64_t iovlen = *(uint64_t *)(mh + 24);
++        if (iovlen > 64) return -ERR_INVAL;
++        uint32_t ip = 0; uint16_t port = 0; int has_dest = 0;
++        if (msg_name && namelen >= 8) { int e = sock_read_addr(p, msg_name, (uint64_t)namelen, &ip, &port); if (e) return e; has_dest = 1; }
++        uint64_t gathered = 0;
++        for (uint64_t i = 0; i < iovlen; i++) {
++            unsigned char iv[16];
++            if (gmem_read(p, iovptr + i * 16, iv, 16) < 0) return -ERR_FAULT;
++            uint64_t bufp = *(uint64_t *)iv, blen = *(uint64_t *)(iv + 8);
++            if (gathered + blen > sizeof(sock_msgbuf)) { plat_log("[disp] sendmsg pid=%d too large for bridge buffer\n", p->pid); return -ERR_NOSPC; }
++            if (blen && gmem_read(p, bufp, sock_msgbuf + gathered, blen) < 0) return -ERR_FAULT;
++            gathered += blen;
++        }
++        int nonblock = ((of->flags & O_NONBLOCK) || (a3 & 0x40)) ? 1 : 0;
++        return plat_net_sendto((int)of->pipe_id, sock_msgbuf, gathered, ip, port, has_dest, nonblock);
++    }
++
++    case 47: { /* W2 recvmsg(fd,msg,flags) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        if (a3 & 2) { plat_log("[disp] recvmsg MSG_PEEK pid=%d NOTSUP\n", p->pid); return -ERR_NOSUP; }
++        unsigned char mh[56];
++        if (gmem_read(p, a2, mh, sizeof(mh)) < 0) return -ERR_FAULT;
++        uint64_t msg_name = *(uint64_t *)mh;
++        uint64_t iovptr = *(uint64_t *)(mh + 16);
++        uint64_t iovlen = *(uint64_t *)(mh + 24);
++        if (iovlen > 64) return -ERR_INVAL;
++        uint64_t iov_buf[64], iov_len[64];
++        uint64_t totalcap = 0;
++        for (uint64_t i = 0; i < iovlen; i++) {
++            unsigned char iv[16];
++            if (gmem_read(p, iovptr + i * 16, iv, 16) < 0) return -ERR_FAULT;
++            iov_buf[i] = *(uint64_t *)iv; iov_len[i] = *(uint64_t *)(iv + 8);
++            totalcap += iov_len[i];
++        }
++        int nonblock = ((of->flags & O_NONBLOCK) || (a3 & 0x40)) ? 1 : 0;
++        uint64_t done = 0, idx = 0, idx_off = 0;
++        uint32_t sip = 0; uint16_t sport = 0;
++        while (done < totalcap) {
++            uint64_t chunk = totalcap - done; if (chunk > sizeof(bounce)) chunk = sizeof(bounce);
++            int r = plat_net_recvfrom((int)of->pipe_id, bounce, chunk, nonblock, &sip, &sport);
++            if (r < 0) return done ? (long)done : r;
++            if (r == 0) break;
++            uint64_t got = (uint64_t)r, goff = 0;
++            while (goff < got) {
++                if (idx >= iovlen) break;
++                uint64_t space = iov_len[idx] - idx_off;
++                uint64_t take = (got - goff) < space ? (got - goff) : space;
++                if (gmem_write(p, iov_buf[idx] + idx_off, bounce + goff, take) < 0) return done ? (long)done : -ERR_FAULT;
++                goff += take; idx_off += take;
++                if (idx_off == iov_len[idx]) { idx++; idx_off = 0; }
++            }
++            done += got;
++            if (got < chunk) break;
++        }
++        { int32_t zf = 0; gmem_write(p, a2 + 48, &zf, 4); } /* msg_flags = 0 */
++        if (msg_name) { sock_write_addr(p, msg_name, 0, sip, sport); uint32_t nl = 16; gmem_write(p, a2 + 8, &nl, 4); }
++        return (long)done;
++    }
++
++    case 48: { /* W2 shutdown(fd,how) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        if (a2 > 2) return -ERR_INVAL;
++        return plat_net_shutdown((int)of->pipe_id, (int)a2);
++    }
++
++    case 49: { /* W2 bind(fd,addr,len) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        uint32_t ip = 0; uint16_t port = 0;
++        int e = sock_read_addr(p, a2, a3, &ip, &port);
++        if (e) return e;
++        return plat_net_bind((int)of->pipe_id, ip, port);
++    }
++
++    case 50: { /* W2 listen: client-only stack */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        plat_log("[disp] listen pid=%d fd=%d NOTSUP (client-only stack)\n", p->pid, (int)a1);
++        return -ERR_NOSUP;
++    }
++
++    case 51: case 52: { /* W2 getsockname / getpeername */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        uint32_t ip = 0; uint16_t port = 0;
++        int e = (nr == 51) ? plat_net_getsockname((int)of->pipe_id, &ip, &port)
++                           : plat_net_getpeer((int)of->pipe_id, &ip, &port);
++        if (e) return e;
++        return sock_write_addr(p, a2, a3, ip, port);
++    }
++
++    case 53: { /* W2 socketpair: not implemented */
++        plat_log("[disp] socketpair pid=%d NOTSUP\n", p->pid);
++        return -ERR_NOSUP;
++    }
++
++    case 54: { /* W2 setsockopt: accept-and-ignore common SOL_SOCKET options */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        plat_log("[disp] setsockopt pid=%d fd=%d level=%lu opt=%lu (ignored)\n", p->pid, (int)a1, a2, a3);
++        return 0;
++    }
++
++    case 55: { /* W2 getsockopt */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of) return -ERR_BADF;
++        if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
++        if (!a4 || !a5) return -ERR_INVAL;
++        int level = (int)a2, opt = (int)a3, val = -1, outlen = 4;
++        if (level != 1) return -ERR_NOPROTOOPT;
++        switch (opt) {
++            case 3: val = (int)of->pos; break;                    /* SO_TYPE */
++            case 4: val = 0; break;                               /* SO_ERROR */
++            case 2: val = 1; break;                               /* SO_REUSEADDR */
++            case 6: val = 0; break;                               /* SO_BROADCAST */
++            case 7: val = 8192; break;                            /* SO_SNDBUF */
++            case 8: val = 8192; break;                            /* SO_RCVBUF */
++            case 9: val = 0; break;                               /* SO_KEEPALIVE */
++            case 38: val = (of->pos == 2) ? 17 : 6; outlen = 4; break; /* SO_PROTOCOL */
++            case 39: val = 2; break;                              /* SO_DOMAIN */
++            default: return -ERR_NOPROTOOPT;
++        }
++        if (gmem_write(p, a4, &val, 4) < 0) return -ERR_FAULT;
++        if (gmem_write(p, a5, &outlen, 4) < 0) return -ERR_FAULT;
++        return 0;
++    }
++
++    case 9999: { /* W2 private: tls_http_get(ip,port,sni,path,out,cap) -> HTTP status */
++        if (!a3 || !a5) return -ERR_FAULT;
++        char sni[128], path[256];
++        if (gmem_read_str(p, a3, sni, sizeof(sni)) == (uint64_t)-1) return -ERR_FAULT;
++        if (gmem_read_str(p, a4 ? a4 : a3, path, sizeof(path)) == (uint64_t)-1) return -ERR_FAULT;
++        if (!a4) xs_strcpy(path, "/");
++        int status = 0, blen = 0;
++        plat_log("[disp] tls-syscall9999 pid=%d ip=0x%lx port=%lu sni=%s path=%s cap=%lu\n",
++                 p->pid, a1, a2, sni, path, a6);
++        int e = plat_net_tls_http_get((uint32_t)a1, (uint16_t)a2, sni, path,
++                                      sock_tls_body, sizeof(sock_tls_body), &status, &blen);
++        if (e) { plat_log("[disp] tls-syscall9999 FAIL errno=%d\n", e); return e; }
++        uint64_t n = (uint64_t)blen < a6 ? (uint64_t)blen : a6;
++        if (n && gmem_write(p, a5, sock_tls_body, n) < 0) return -ERR_FAULT;
++        plat_log("[disp] tls-syscall9999 OK status=%d blen=%d copied=%lu\n", status, blen, n);
++        return status;
++    }
++
+     case 56: case 57: case 58: { /* clone/fork/vfork */
+ 
+         uint64_t flags = a1, stack = 0, ptid = 0, ctid = 0;
+@@ -3514,7 +3834,7 @@
+ 
+             int fd = epolls[id].fds[i]; struct openfile *f = fd_get(p, fd);
+ 
+-            int ready = 0;
++            int ready = 0; uint32_t sock_ev = 0;
+ 
+             if (f) {
+ 
+@@ -3526,13 +3846,15 @@
+ 
+                 else if (f->kind == FD_PIPE_W) ready = 1;
+ 
++                else if (f->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; plat_net_poll((int)f->pipe_id, &rd, &wr, &hu); if (rd) sock_ev |= 1; if (wr) sock_ev |= 4; if (hu) sock_ev |= 0x10; if (sock_ev & (epolls[id].events[i] | 0x10)) ready = 1; }
++
+             }
+ 
+             if (ready) {
+ 
+                 unsigned char ev[16]; xs_memset(ev, 0, sizeof(ev));
+ 
+-                *(uint32_t *)ev = epolls[id].events[i] ? epolls[id].events[i] : 1;
++                *(uint32_t *)ev = sock_ev ? sock_ev : (epolls[id].events[i] ? epolls[id].events[i] : 1);
+ 
+                 *(uint64_t *)(ev + 8) = epolls[id].datas[i] ? epolls[id].datas[i] : (uint64_t)fd;
+ 
+--- a/src/syscall_core.h
++++ b/src/syscall_core.h
+@@ -22,7 +22,8 @@
+ 
+ enum node_type { NODE_DIR = 0, NODE_FILE = 1, NODE_SYMLINK = 2, NODE_DEV = 3 };
+ enum fd_kind { FD_NONE = 0, FD_REG, FD_DIR, FD_SYMLINK, FD_SERIAL_IN, FD_SERIAL_OUT,
+-               FD_DEVNULL, FD_DEVZERO, FD_PIPE_R, FD_PIPE_W, FD_EPOLL, FD_TMPFILE };
++               FD_DEVNULL, FD_DEVZERO, FD_PIPE_R, FD_PIPE_W, FD_EPOLL, FD_TMPFILE,
++               FD_SOCK /* W2: F5 net bridge socket (stream=TCP, dgram=DNS emu) */ };
+ 
+ struct ramnode {
+     const char *path;          /* absolute without leading '/', "" = root */
+@@ -165,6 +166,30 @@
+                        char norm_out[160]);
+ int  vm_demand_page(struct proc *p, uint64_t addr); /* root_main.c */
+ void core_on_proc_exit(struct proc *p);              /* close refs etc (core) */
++/* ---- W2/F5 network bridge (implemented in root_main.c, F5 stack) ---- *
++ * All plat_net_* return >=0 on success or a negative Linux errno.
++ * slot indexes bridge-side socket objects (openfile.pipe_id carries it).
++ * type: 1=SOCK_STREAM (TCP via virtio-net/tcpip_min), 2=SOCK_DGRAM
++ * (DNS-emulation only: sendto parses a DNS query, bridge resolves it
++ * with F5 dns_resolve_a over the same virtio link and queues the reply
++ * for recvfrom). ip args are host-order IPv4 (10.0.2.2 style). */
++int plat_net_reserve_dma(void);   /* boot-time contiguous DMA + caps; -1 = net unavailable (nonfatal) */
++int plat_net_sock_open(int type, int nonblock, int *slot_out);
++int plat_net_sock_release(int slot); /* last fd ref gone: close TCP if this slot owns it */
++int plat_net_connect(int slot, uint32_t ip, uint16_t port);
++int plat_net_bind(int slot, uint32_t ip, uint16_t port);
++int plat_net_sendto(int slot, const unsigned char *buf, uint64_t len,
++                    uint32_t ip, uint16_t port, int has_dest, int nonblock);
++int plat_net_recvfrom(int slot, unsigned char *buf, uint64_t len, int nonblock,
++                      uint32_t *src_ip, uint16_t *src_port);
++int plat_net_shutdown(int slot, int how); /* 0=RD 1=WR 2=RDWR */
++int plat_net_poll(int slot, int *readable, int *writable, int *hup); /* pumps RX once */
++int plat_net_getpeer(int slot, uint32_t *ip, uint16_t *port);
++int plat_net_getsockname(int slot, uint32_t *ip, uint16_t *port);
++/* W2 TLS private syscall 9999 backend: HTTPS GET via F5 tls_client/OpenSSL
++ * in the root task. Returns 0 + HTTP status/blen, or -errno. DEMO ENTROPY. */
++int plat_net_tls_http_get(uint32_t ip, uint16_t port, const char *sni, const char *path,
++                          char *out, uint64_t cap, int *status_out, int *blen_out);
+ void plat_mark_exit(struct proc *p, int status);
+ extern uint64_t plat_tick_ms;
+ 
+--- a/src/gen_ramfs.py
++++ b/src/gen_ramfs.py
+@@ -76,6 +76,8 @@
+     ("bin/uname", "bin/uname", 0o755),
+     ("bin/busybox", "bin/busybox", 0o755),
+     ("bin/minish", "bin/minish", 0o755),
++    ("bin/nettest", "bin/nettest", 0o755),  # W2 guest network test (sandbox rootfs only)
++    ("bin/tlstest", "bin/tlstest", 0o755),  # W2 guest TLS test (sandbox rootfs only)
+     ("etc/os-release", "etc/os-release", 0o644),
+     ("etc/hostname", "etc/hostname", 0o644),
+     ("README.txt", "README.txt", 0o644),
+@@ -83,6 +85,9 @@
+ SYNTH = {
+     "etc/passwd": b"root:x:0:0:root:/root:/bin/sh\n",
+     "etc/group": b"root:x:0:\n",
++    # W2: guest DNS via QEMU slirp (serviced by the dispatcher's DNS emu).
++    "etc/resolv.conf": b"nameserver 10.0.2.3\n",
++    "etc/hosts": b"127.0.0.1 localhost\n10.0.2.2 host.containers.internal host.lan\n",
+ }
+ DIRS = ["", "bin", "sbin", "usr", "usr/bin", "etc", "proc", "sys", "dev", "tmp", "root", "mnt"]
+ # symlink farm: every symlink under rootfs/bin (target busybox) + sh

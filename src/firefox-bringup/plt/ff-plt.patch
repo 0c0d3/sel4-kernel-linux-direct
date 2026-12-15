@@ -1,0 +1,19 @@
+--- a/src/root_main.c
++++ b/src/root_main.c
+@@ -2314,6 +2314,16 @@
+     {
+         struct pageent *ex = find_page(p, va);
+         if (ex && ex->mapped) return 0;
++        /* ff-plt: a swapped-out page must be restored from the swap arena
++         * BEFORE any filemap re-read.  vm_map_file_page -> add_page used to
++         * free the swap slot and overwrite the entry with fresh file bytes,
++         * silently discarding private-dirty content (e.g. a relocated GOT
++         * slot, reverting it to its un-biased PLT stub). */
++        if (ex && ex->kind == PG_SWAP) {
++            int sr = vm_map_page_at(p, va);
++            if (sr == 0) return 0;
++            plat_log("[disp] swap restore FAILED va=%lx err=%d; falling back to filemap (content may be lost)\n", va, sr);
++        }
+         if (ex && ex->frame_cap && ex->kind != PG_SWAP && ex->kind != PG_HOLE) {
+             if (ex->span > 1) return page_map_guest_span(p, ex->va, ex->frame_cap, ex->span);
+             return page_map_guest(p, ex->va, ex->frame_cap);

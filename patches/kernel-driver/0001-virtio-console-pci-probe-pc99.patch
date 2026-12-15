@@ -1,0 +1,203 @@
+diff --git a/include/drivers/virtio-console.h b/include/drivers/virtio-console.h
+new file mode 100644
+index 0000000..f946f5c
+--- /dev/null
++++ b/include/drivers/virtio-console.h
+@@ -0,0 +1,14 @@
++/*
++ * Copyright 2026, sel4-kernel-linux-direct contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-only
++ */
++
++#pragma once
++
++#include <config.h>
++
++#ifdef CONFIG_VIRTIO_CONSOLE_PROBE
++/* Read-only PCI probe; see src/drivers/virtio/console_probe.c. */
++void virtio_console_probe(void);
++#endif
+diff --git a/src/arch/x86/config.cmake b/src/arch/x86/config.cmake
+index 8927c02..06ae1f8 100644
+--- a/src/arch/x86/config.cmake
++++ b/src/arch/x86/config.cmake
+@@ -75,6 +75,11 @@ config_option(KernelX86_64VTX64BitGuests X86_64_VTX_64BIT_GUESTS "Support 64-bit
+ config_option(KernelIOMMU IOMMU "IOMMU support for VT-d enabled chipset" DEFAULT ON
+               DEPENDS "KernelPlatPC99; NOT KernelVerificationBuild" DEFAULT_DISABLED OFF)
+ 
++# Experimental in-kernel virtio-console PCI probe (pc99 only, off by default).
++# Declared via the drivers/virtio config file because src/drivers/config.cmake
++# is only processed on device-tree platforms and never runs on pc99.
++include(${CMAKE_CURRENT_SOURCE_DIR}/src/drivers/virtio/config.cmake)
++
+ config_string(
+   KernelMaxRMRREntries MAX_RMRR_ENTRIES
+   "Setsthe maximum number of Reserved Memory Region Reporting structures we support \
+diff --git a/src/drivers/virtio/config.cmake b/src/drivers/virtio/config.cmake
+new file mode 100644
+index 0000000..1b0b9fb
+--- /dev/null
++++ b/src/drivers/virtio/config.cmake
+@@ -0,0 +1,29 @@
++#
++# Copyright 2026, sel4-kernel-linux-direct contributors
++#
++# SPDX-License-Identifier: GPL-2.0-only
++#
++
++# NOTE: this file is included from src/arch/x86/config.cmake, not from
++# src/drivers/config.cmake. The latter is only processed on platforms with
++# a device tree (it is included from config.cmake inside the
++# KernelDTSList block), so on pc99/x86 it never runs. The option therefore
++# has to be declared on a path that is always processed for x86, following
++# the KernelIOMMU precedent in src/arch/x86/config.cmake.
++config_option(
++  KernelVirtioConsoleProbe
++  VIRTIO_CONSOLE_PROBE
++  "Boot-time read-only probe of PCI config space for virtio devices (vendor 0x1af4) on pc99. \
++    Reports any virtio-console device (legacy 0x1003 / modern 0x1043) via the kernel \
++    printing channel. No BAR is mapped and no virtqueue is touched. \
++    Requires NOT KernelVerificationBuild; visible output also needs KernelPrinting."
++  DEFAULT OFF
++  DEPENDS "KernelPlatPC99;NOT KernelVerificationBuild"
++  DEFAULT_DISABLED OFF)
++
++if(KernelVirtioConsoleProbe)
++  add_sources(
++    DEP "KernelVirtioConsoleProbe"
++    PREFIX src/drivers/virtio
++    CFILES "console_probe.c")
++endif()
+diff --git a/src/drivers/virtio/console_probe.c b/src/drivers/virtio/console_probe.c
+new file mode 100644
+index 0000000..5a7efb1
+--- /dev/null
++++ b/src/drivers/virtio/console_probe.c
+@@ -0,0 +1,103 @@
++/*
++ * Copyright 2026, sel4-kernel-linux-direct contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-only
++ *
++ * Minimal, read-only virtio discovery probe for pc99/x86.
++ *
++ * Scope (deliberately small): scan PCI configuration space using the
++ * legacy method-1 port I/O mechanism (ports 0xCF8/0xCFC) and report any
++ * device with the virtio vendor ID (0x1AF4). Device IDs 0x1003 (legacy)
++ * and 0x1043 (modern) are virtio "console" (type 3); on QEMU that is the
++ * device exposed by `-device virtio-serial-pci` (`-device virtconsole`
++ * attaches a chardev port to it).
++ *
++ * This is a probe only: it does not map any BAR, does not read/write the
++ * virtio device registers or virtqueues, does not handle interrupts and
++ * sends no characters to the device. It only reads config space and
++ * reports what it finds through the existing kernel printf channel
++ * (16550 serial on pc99 when CONFIG_PRINTING is on).
++ */
++
++#include <config.h>
++#include <stdint.h>
++#include <machine/io.h>
++#include <plat/machine/io.h>
++#include <linker.h>
++#include <drivers/virtio-console.h>
++
++#define VIRTIO_PCI_VENDOR_ID     0x1af4u
++#define VIRTIO_CONSOLE_LEGACY_ID 0x1003u /* 0x1000 + device type 3 (console) */
++#define VIRTIO_CONSOLE_MODERN_ID 0x1043u /* 0x1040 + device type 3 (console) */
++#define PCI_CONFIG_ADDRESS_PORT  0xcf8u
++#define PCI_CONFIG_DATA_PORT     0xcfcu
++
++BOOT_CODE static uint32_t virtio_pci_cfg_read32(uint32_t bus, uint32_t dev, uint32_t fun, uint32_t reg)
++{
++    uint32_t address = 0x80000000u | ((bus & 0xffu) << 16) | ((dev & 0x1fu) << 11) |
++                       ((fun & 0x7u) << 8) | (reg & 0xfcu);
++    out32(PCI_CONFIG_ADDRESS_PORT, address);
++    return in32(PCI_CONFIG_DATA_PORT);
++}
++
++BOOT_CODE static uint32_t virtio_pci_cfg_read16(uint32_t bus, uint32_t dev, uint32_t fun, uint32_t reg)
++{
++    uint32_t value = virtio_pci_cfg_read32(bus, dev, fun, reg);
++    return (value >> ((reg & 0x2u) * 8u)) & 0xffffu;
++}
++
++BOOT_CODE void virtio_console_probe(void)
++{
++#ifdef CONFIG_PRINTING
++    uint32_t bus, dev, fun;
++    uint32_t found = 0;
++    uint32_t consoles = 0;
++
++    printf("virtio-console probe: scanning PCI config space for vendor 0x%04x\n",
++           VIRTIO_PCI_VENDOR_ID);
++
++    for (bus = 0; bus < 256u; bus++) {
++        uint32_t vendor0 = virtio_pci_cfg_read16(bus, 0, 0, 0x00);
++        uint32_t max_fun = 1;
++        if (vendor0 == 0xffffu) {
++            continue;
++        }
++        /* header type at config offset 0x0e; multifunction bit is bit 7 */
++        if (((virtio_pci_cfg_read32(bus, 0, 0, 0x0c) >> 16) & 0x80u) != 0) {
++            max_fun = 8;
++        }
++        for (dev = 0; dev < 32u; dev++) {
++            for (fun = 0; fun < max_fun; fun++) {
++                uint32_t vendor = virtio_pci_cfg_read16(bus, dev, fun, 0x00);
++                uint32_t device, class_code, bar0, bar1;
++                if (vendor != VIRTIO_PCI_VENDOR_ID) {
++                    continue;
++                }
++                device = virtio_pci_cfg_read16(bus, dev, fun, 0x02);
++                class_code = (virtio_pci_cfg_read32(bus, dev, fun, 0x08) >> 24) & 0xffu;
++                bar0 = virtio_pci_cfg_read32(bus, dev, fun, 0x10);
++                bar1 = virtio_pci_cfg_read32(bus, dev, fun, 0x14);
++                found++;
++                if (device == VIRTIO_CONSOLE_LEGACY_ID || device == VIRTIO_CONSOLE_MODERN_ID) {
++                    consoles++;
++                    printf("virtio-console probe: FOUND %02x:%02x.%x vendor=0x%04x "
++                           "device_id=0x%04x class=0x%02x BAR0=0x%08x BAR1=0x%08x "
++                           "<- virtio-console (device type 3)\n",
++                           bus, dev, fun, vendor, device, class_code, bar0, bar1);
++                } else {
++                    printf("virtio-console probe: device %02x:%02x.%x vendor=0x%04x "
++                           "device_id=0x%04x class=0x%02x BAR0=0x%08x BAR1=0x%08x\n",
++                           bus, dev, fun, vendor, device, class_code, bar0, bar1);
++                }
++            }
++        }
++    }
++
++    printf("virtio-console probe: %u virtio PCI device(s), %u virtio-console device(s) found\n",
++           found, consoles);
++    if (consoles == 0) {
++        printf("virtio-console probe: no virtio-console present "
++               "(QEMU: add -device virtio-serial-pci)\n");
++    }
++#endif /* CONFIG_PRINTING */
++}
+diff --git a/src/plat/pc99/machine/hardware.c b/src/plat/pc99/machine/hardware.c
+index fa14a53..9dc954a 100644
+--- a/src/plat/pc99/machine/hardware.c
++++ b/src/plat/pc99/machine/hardware.c
+@@ -14,6 +14,7 @@
+ #include <plat/machine.h>
+ 
+ #include <plat/machine/intel-vtd.h>
++#include <drivers/virtio-console.h>
+ 
+ BOOT_CODE bool_t platAddDevices(void)
+ {
+@@ -27,6 +28,10 @@ BOOT_CODE bool_t platAddDevices(void)
+             return false;
+         }
+     }
++#ifdef CONFIG_VIRTIO_CONSOLE_PROBE
++    /* Read-only PCI virtio probe; reports via kernel printf (serial). */
++    virtio_console_probe();
++#endif
+     return true;
+ }
+ 

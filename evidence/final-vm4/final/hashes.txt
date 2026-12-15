@@ -1,0 +1,34 @@
+# hashes -- ff-final (2026-12-12)
+kernel  cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  kernel-x86_64-pc99 (pristine)
+roottask-booted  c1803ed69b1ad58c0867fa8b3809d5790b1910af51f89fd222ae856f4c4bc783  out/root-task.elf
+  reproduced bit-identical by: patchcheck (W1+ff-final.patch), and by run_qemu_final.sh SKIP_BOOT=1 (logs/repro-script.log)
+ff-final.patch  e282a9dcb745cf0c3cbebca0aafc7cd8fb328c0f93596ab74997505d5263833c
+firefox.img  bb5d278948587e920c635e0174cb08f45293e069d74b2b3d6e4068c35a79a51e  (387682304 B)
+745d5498cb71c9f8cb351fd0933f0dd370272eabbaa05e5a785c5fc13b3b7fbd  evidence/final-vm4/final/logs/build-final.log
+3cdf0915da2b0ee6568f5d0b026fb184f71c70233d0e12de3c157af7989cf208  evidence/final-vm4/final/logs/build-patchcheck.log
+8c8f71304ea7197c846b1aea8f172683187ae4b1a20e3072b1da685ba750a305  evidence/final-vm4/final/logs/final-boot-10.log
+fa25ed685cce086b07422557169a5a24601019860bb0d4c6e099f945a6e5e5ff  evidence/final-vm4/final/logs/final-boot-11.log
+21b5616a0958bc64684cd9c98073109ae58e3a257ab77e433e081dd58dc6ce6a  evidence/final-vm4/final/logs/final-boot-12.log
+08b68884cf103351029f27349129ff37dcc29fd2294ff61907bca6c1c4f9a368  evidence/final-vm4/final/logs/final-boot-13.log
+da0131a3b75f8e9bb6e329aaacfee7633535d1c2e53dce03bc0200511e8748d6  evidence/final-vm4/final/logs/final-boot-14.log
+6c8272c404c55780e4666a664c685464ccbab1671659caa8255f078f3c0bc02e  evidence/final-vm4/final/logs/final-boot-15.log
+627fab422aa1aa7887bb10c5aded0b4f2d2b636003c668e32f126c0b4017c440  evidence/final-vm4/final/logs/final-boot-16.log
+1b6f94bf67e04dbb23d8ea15b7ee3512f66f1e2bb3d8f6079e3a9d4ed15e9de0  evidence/final-vm4/final/logs/final-boot-17-full.log
+088e3d36d944ab37194814591bead66055c6fa3ff8620cdc5f37230955a9eaaa  evidence/final-vm4/final/logs/final-boot-1.log
+e10377fabcf19e4311cc87b26789b538372f947c216faabe5b3f02388d9137a7  evidence/final-vm4/final/logs/final-boot-2.log
+08a2b0dee21b7b1cb27ef82e67705fb7862815dddfde642d06febfddf8ad7ed8  evidence/final-vm4/final/logs/final-boot-3.log
+7e4ac634cdbc6473a72b94cf78469c23e91c023e1152bf53233583a50d6b7b0b  evidence/final-vm4/final/logs/final-boot-4.log
+bab7f5bed96532c72f357971fea71af811a338974857799dd46a1bb0ba8d8128  evidence/final-vm4/final/logs/final-boot-5.log
+7e88d1734fbc5eebb7e6ba1ce4c6dc86836a1619b06e48946d1ceb7171ffd262  evidence/final-vm4/final/logs/final-boot-6.log
+b978f91feea19ce4376a11bee8cdb1abc3e1db83e820691dfaacbf5565063b4a  evidence/final-vm4/final/logs/final-boot-7.log
+fd7c5abdcfa6078c1d19ee9f1b770ea895c60a04e45148cd081168c17e6b2194  evidence/final-vm4/final/logs/final-boot-8.log
+242a683a799f22d6d02ef7ed1d4d8ee7db2411d037ae193c2f64cd7f17bd4090  evidence/final-vm4/final/logs/final-boot-9.log
+41a84e7d8f35eff1f41a02226ee74a6ca136c46170b22f7793856643bdc0358c  evidence/final-vm4/final/logs/patch-apply.log
+dcf3041bd80607ca4d3ef7f7591b3b4a66e60eba6ded194e24e770b25a787ac2  evidence/final-vm4/final/logs/repro-script.log
+ed3664e1eea3edc1d5679949863d1a4bb1e0fcc144ac47b5946a6fe5c50415ae  src/firefox-bringup/final/drive_final.py
+e282a9dcb745cf0c3cbebca0aafc7cd8fb328c0f93596ab74997505d5263833c  src/firefox-bringup/final/ff-final.patch
+9b1be8dc15464d9ed6f2fb190ff58d45d79052033942477d9ea724e73e9510bb  src/firefox-bringup/final/fsmap.c
+b4ecf41a1b27cb8d4c50d4fafa0b73bcf99a364ab37b779c526950f9e2fb6fb0  src/firefox-bringup/final/README.md
+3234613f21e325347cf3f78a12a4ae495a82053011cf7301d49a9961c119ca29  src/firefox-bringup/final/run_qemu_final.sh
+07b1b47d92c668cd8c07d42b468a17aa83f1a73c5a98f7b7838b4850197b891a  src/firefox-bringup/final/t1.c
+c20b22b41c2e894a9f62aab64a33bbe97767b57c34d120ef3ca809d453c9f642  src/firefox-bringup/final/t2.cpp

@@ -1,0 +1,23 @@
+ff-plt hashes (sha256)
+
+Pristine seL4 kernel (not rebuilt, not patched):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  kernel-x86_64-pc99
+
+Deliverable patch (applies cleanly on ff-page base, verified; compiles):
+30c6ce1542c41a4d2bc960bf629410c7efcdcd6e95f1d0040e3f45fc110f2c62  src/firefox-bringup/plt/ff-plt.patch
+
+Instrumented tree used for the diagnostic logs (fix + [plt] probe; applies on ff-page):
+38da5d7410660fb7771707a0627d3a6ad879bd2b35fae9cef68fc485e74baf35  ff-plt-probe.patch
+94691d0e2f36b6a76e4bca1e55d14b3b04e012c83828a517e96f4e4cfef9d83f  out/root-task.elf (sandbox build)
+
+Guest libraries used by the reproducer (identical to host Ubuntu 24.04):
+a0a19f42e7000e42d63823b037626f771c2ee79be75869aed9bb16b011cc70e1  libstdc++.so.6
+097407f53c91508039447fce0de01efeb60360abaa6508a47ec9023ff1d63514  libc.so.6
+bc3a160bc03c5b3d03f8eefada00cc99cb9dee5b0c1057565551b667e087df64  ld-linux-x86-64.so.2
+
+Logs and documents:
+4d80a8f4179f51e4f8ee56b32c45515ea4e2e566eb5f3d0aba441ad18ed4a31a  logs/plt-boot-3-ff-got-full.log (repro + smoking gun, no fix)
+c77bfa364654fecd3137cb06fe51815e1a4c07a1ee4fbac6a2265a3465c13d93  logs/plt-boot-5-ff-swapfix.log (fix validated, new terminal)
+5ed684cde13abe8ca3bf1ae3e5d419468495a16a9caa581256d7f6f9fe056695  logs/plt-boot-1-chrono-probe.log
+85c2970f43553773a3104e72440472e431d2e2dd46e73ed4c4e83bfb033d2d31  host-contrast-gdb.txt
+eb2ca058a1e0818dc77cd8a30f5424a44a93906e924f233251ed5d9bc861c843  RESULT.md

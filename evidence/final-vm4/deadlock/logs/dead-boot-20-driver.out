@@ -1,0 +1,8 @@
+pts /dev/pts/9 char device redirected to /dev/pts/9 (label serial0)
+
+[driver] boot-prompt: found '/ #'
+>>> /usr/lib/firefox/firefox-bin --version; echo ver=$?
+[driver] /usr/lib/firefox/firefox-bin --version; echo ver=$?: found 'ver='
+>>> echo DRIVER_DONE_MARK
+[driver] done: found 'DRIVER_DONE_MARK'
+log logs/dead-boot-20-ff-win.log 1026340

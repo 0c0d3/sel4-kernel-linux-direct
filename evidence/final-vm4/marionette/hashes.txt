@@ -1,0 +1,26 @@
+kernel  cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+base    ff-untyped.patch b2a8af1be7ba991fdcc260fde921216ea7124521f608e1fab23c0e0d1c0dfaf4  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/untyped/ff-untyped.patch
+patch   ff-marionette.patch 367decb780bb87037dcf5b55c17cfcb3fcd82ea0d872144a5cf392d89bb57398  /tmp/opencode/sel4-direct7/ff-marionette/ff-marionette.patch
+client  marclient.c 1c0e0e244e0798cf1bae4366d833ba3133220698bc6b37a8990eb5b45899e437  /tmp/opencode/sel4-direct7/ff-marionette/marclient.c
+host    marionette_client.py 29a1548d937c334667649ccecdee5df9007b8cd9d2f81eba83186934705caa44  /tmp/opencode/sel4-direct7/ff-marionette/marionette_client.py
+elf     a21824ccc86bc705466f1d9d7822ef147e8b6e1ca6775fa314f7b31ed161cd30  /tmp/opencode/sel4-direct7/ff-marionette/evidence/elfs/boot-10.elf
+elf     e6c13ecf27ebce27fad882fcbde6d8c9f2c70c3ad1b82c681af4f48f02082a79  /tmp/opencode/sel4-direct7/ff-marionette/evidence/elfs/boot-12.elf
+elf     ea0fd88ccc03759eadad36ba752490bd104e603ce5e3c4261873cb7b5f6cc263  /tmp/opencode/sel4-direct7/ff-marionette/evidence/elfs/boot-2.elf
+elf     792678de9aabf9280a48a5da4e8056b17810c3c7bf1112ce86d0210d287f45a1  /tmp/opencode/sel4-direct7/ff-marionette/evidence/elfs/boot-3.elf
+elf     04d30cebb548ee20b3a7ab451149211884f11f0cf8c47febef0ba725b8b56bd8  /tmp/opencode/sel4-direct7/ff-marionette/evidence/elfs/boot-4.elf
+elf     98fa565183a1924e3703b7e8110bd4a473a7184e559faee0f0aa681b689d607f  /tmp/opencode/sel4-direct7/ff-marionette/evidence/elfs/boot-5.elf
+elf     675689f9abd90bfb0b1e2bd4694edd26d37e9304da183110d3e45a6829310d61  /tmp/opencode/sel4-direct7/ff-marionette/evidence/elfs/boot-9.elf
+log     6f4605d8542bdf1ee1260edaacc4a2816cd4a05f0bddf8680ef6da6d3cdffe8c  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-10.log
+log     115b4c1dcfacbc6d9136adb62898c2ee039093e6d5c8389aeb3bf9b8802d7b3b  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-11.log
+log     076a89e85e3617b83c3f0370e0ff5a488c6d9e4e474e2e8766a3ec352edc6115  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-12.log
+log     8c2574f5cf928ae5a3a971cab1b603819d2436d78d63677192acb75340c99e18  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-3.log
+log     849a5c875a29c8967b04c8b5f48381617743305b5469ef7d606d92b331d37c2a  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-4.log
+log     333643535755bf8f119520874aba3ba0e7c247c8d3927453b432b1e51cc828e1  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-5.log
+log     1d2820d2b110658e06baa62e862ffe0d7c5ee4fd3262a851dc1b5b0d16eb280d  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-6.log
+log     b50a54d681e4ffb3ee9309cce4a3ddefc73dae9a08b3e365739f27a97c43f9bb  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-7.log
+log     d85bcd71c66625afd59dee2a20dd6deb89b19c7999124c7fcc5d7e59f8a1ab8a  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-8.log
+log     5d9756d0ca1540db3d1d232e4aedf72ef05fff898f5a1be4a33fc722cf13a760  /tmp/opencode/sel4-direct7/ff-marionette/logs/guest-boot-9.log
+log     cf25d0efea855205ed599f2e25e6f75afca75efa878ec5e816c6009092ad137c  /tmp/opencode/sel4-direct7/ff-marionette/logs/marionette-boot-1.log
+log     ec41f33982ecd4a1b9cee5f62a7253dcfeff21b2a50371921a49aceafe37bfb4  /tmp/opencode/sel4-direct7/ff-marionette/logs/marionette-boot-2.log
+log     830b647f5f1aabc6a6ac6946cd8c4d5770a4aa0f72c3714e8431004973a0b0f8  /tmp/opencode/sel4-direct7/ff-marionette/logs/marionette-client-1.log
+log     abc0839ac5db96af0d5395ddebdf4a14b1fa4179c555170e355f83550972c502  /tmp/opencode/sel4-direct7/ff-marionette/logs/marionette-client-2.log

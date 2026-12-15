@@ -1,0 +1,17 @@
+# boot ledger - ff-marionette (12-boot budget)
+# n  ELF sha256                                                    config (guest cmd only)                          terminal
+1   9ecdda2069caf7cc4c448be4f2738bf469ce505f076a13b1db23b304c9202642 host-client reverse tunnel (file:// URL), e10s off     no hello, host client timeout 900s
+2   ea0fd88ccc03759eadad36ba752490bd104e603ce5e3c4261873cb7b5f6cc263 host-client reverse tunnel + poll parking              no hello, host client timeout 600s
+3   792678de9aabf9280a48a5da4e8056b17810c3c7bf1112ce86d0210d287f45a1 guest client (static glibc)                        exec ENOMEM -12, Segmentation fault
+4   04d30cebb548ee20b3a7ab451149211884f11f0cf8c47febef0ba725b8b56bd8 guest client (dynamic), e10s on, about:blank       Marionette bind FATAL, MOZ_CRASH shutdown hang
+5   98fa565183a1924e3703b7e8110bd4a473a7184e559faee0f0aa681b689d607f + lazy TCP owner; guest client, e10s on             hello+NewSession, content proc VMFault, MOZ_CRASH
+6   98fa565183a1924e3703b7e8110bd4a473a7184e559faee0f0aa681b689d607f same ELF, E10S_OFF=1                                  hello+NewSession, forkserver child VMFault, MOZ_CRASH
+7   98fa565183a1924e3703b7e8110bd4a473a7184e559faee0f0aa681b689d607f same ELF, E10S_OFF=1, forkserver.enable=false        hello+NewSession, child VMFault, MOZ_CRASH
+8   98fa565183a1924e3703b7e8110bd4a473a7184e559faee0f0aa681b689d607f same ELF + gpu/webrender/fission prefs, crash not terminal  1220s, no NewSession response, crashreporter VMFault
+9   675689f9abd90bfb0b1e2bd4694edd26d37e9304da183110d3e45a6829310d61 marclient --windowless                                NewSession responded 921B; client parser bug, no PNG
+10  a21824ccc86bc705466f1d9d7822ef147e8b6e1ca6775fa314f7b31ed161cd30 marclient --windowless, parser fixed                      session error: moz:windowless only supported on MacOS; no PNG
+11  a21824ccc86bc705466f1d9d7822ef147e8b6e1ca6775fa314f7b31ed161cd30 same ELF, normal session, QEMU -m 4G                  no NewSession response; driver timeout 1800s
+12  e6c13ecf27ebce27fad882fcbde6d8c9f2c70c3ad1b82c681af4f48f02082a79 vfork cap raised 4096->16384 pages                       vfork copy ok but child VMFaults pre-exec; content fork crashes; timeout 1800s
+
+Regression gates in every boot: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0.
+Kernel always pristine: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a.

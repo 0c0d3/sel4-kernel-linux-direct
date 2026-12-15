@@ -1,0 +1,8 @@
+pts /dev/pts/9 char device redirected to /dev/pts/9 (label serial0)
+
+[driver] boot-prompt: found '/ #'
+>>> /usr/lib/firefox/firefox-bin --version
+[driver] /usr/lib/firefox/firefox-bin --version: timeout waiting 'Mozilla Firefox'
+>>> echo DRIVER_DONE_MARK
+[driver] done: found 'DRIVER_DONE_MARK'
+log logs/dead-boot-10-ff-pipe2.log 1030777

@@ -1,0 +1,11 @@
+# ff-gecko boot ledger (presupuesto 10)
+# boot  ELF sha256 (12)  resultado
+1  94582a766195  ABORTADO (17 s): el patron ZM_PNG_END coincidio con la linea de comando ecoada; QEMU matado antes de ejecutar Firefox. Sin datos.
+2  94582a766195  STALL 1: 41/41 hilos parkeados, volcado completo. main tid=4 en pthread_cond_wait <- ConditionVariableImpl::wait_for.
+3  ac1fda023ee5  STALL 2 (identico, loop=22380): volcado ampliado (objetos +-256 B, tabla de fds, pipes/eventfd/epoll, historial). epoll id0 fd18 listo y sin embargo el hilo epoll nunca despierta.
+4  0482feafb1d0  FIX 1 (epoll readiness probe): el hilo epoll ya despierta pero gira en epoll_wait sin consumir fd18 (el evento no le dice que fd). Deadlock persiste (40 parkeados + 1 girando).
+5  830fed34b11b  STALL 3 con volcado profundo (registros, stacks, historial de todos). Presupuesto de serial alto (18 min). Sin cambio de comportamiento.
+6  3d89ee80e26c  FALSO POSITIVO: el disparador de stall salto durante el arranque del shell (2 hilos) por el spin de lectura serial. Sin datos de Firefox.
+7  d52045c2403b  FIX 2 (epoll_event packed: data @4, stride 12) + disparador exigiendo >=5 hilos de pid>2: el DEADLOCK SE ROMPE; Firefox avanza y muere con MOZ_CRASH(failed to map shared memory) por agotamiento de slots del CNode raiz (8192); rc=139.
+8  325d1c862a6c  Censo de caps en pstat + MADV_DONTNEED real (descartado de la entrega: mismo terminal, sin beneficio medido).
+9  08d7b9e5145f  VALIDACION FINAL del ELF entregado: hello_rc_is_42 y intento de screenshot de la URL; mismo MOZ_CRASH(failed to map shared memory); la URL nunca se pide. Boot 10 no usado (reserva).

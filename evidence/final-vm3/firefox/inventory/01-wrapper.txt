@@ -1,0 +1,69 @@
+=== which firefox ===
+/usr/bin/firefox
+-rwxr-xr-x 1 root root 168 dic  8 10:37 /usr/bin/firefox
+#!/bin/sh
+
+# if this isn't in the environment, firefox will forget it's the default browser
+export MOZ_APP_LAUNCHER=/usr/bin/firefox
+exec /usr/lib/firefox/firefox "$@"
+=== ls -l /usr/lib/firefox ===
+total 283580
+drwxr-xr-x   8 root root      4096 dic  9 12:44 .
+drwxr-xr-x 138 root root      4096 dic 12 07:05 ..
+-rw-r--r--   1 root root       891 dic  2 16:27 application.ini
+drwxr-xr-x   3 root root      4096 dic  9 12:44 browser
+-rwxr-xr-x   1 root root   3573256 dic  2 17:11 crashhelper
+-rwxr-xr-x   1 root root   5778192 dic  2 17:11 crashreporter
+drwxr-xr-x   3 root root      4096 ene  8  2026 defaults
+-rw-r--r--   1 root root       189 dic  2 17:10 dependentlibs.list
+drwxr-xr-x   3 root root      4096 dic  9 12:44 distribution
+-rwxr-xr-x   1 root root      5520 dic  2 17:11 firefox
+-rwxr-xr-x   1 root root    659768 dic  2 17:11 firefox-bin
+-rw-r--r--   1 root root      1449 dic  2 17:14 firefox-bin.sig
+-rw-r--r--   1 root root      1449 dic  2 17:14 firefox.sig
+drwxr-xr-x   2 root root      4096 dic  9 12:44 fonts
+-rwxr-xr-x   1 root root     44984 dic  2 17:11 gfxtest
+drwxr-xr-x   3 root root      4096 ene  8  2026 gmp-clearkey
+drwxr-xr-x   2 root root      4096 dic  9 12:44 icons
+-rw-r--r--   1 root root         0 dic  8 10:37 is-packaged-app
+-rw-r--r--   1 root root   1490624 dic  2 17:11 libfreeblpriv3.so
+-rw-r--r--   1 root root   9368152 dic  2 17:11 libgkcodecs.so
+-rw-r--r--   1 root root    152552 dic  2 17:11 liblgpllibs.so
+-rw-r--r--   1 root root   3976736 dic  2 17:11 libmozavcodec.so
+-rw-r--r--   1 root root    686992 dic  2 17:11 libmozavutil.so
+-rw-r--r--   1 root root      4576 dic  2 17:11 libmozgtk.so
+-rw-r--r--   1 root root   3109288 dic  2 17:11 libmozinference.so
+-rw-r--r--   1 root root    231128 dic  2 17:11 libmozsandbox.so
+-rw-r--r--   1 root root   1556688 dic  2 17:11 libmozsqlite3.so
+-rw-r--r--   1 root root     13392 dic  2 17:11 libmozwayland.so
+-rw-r--r--   1 root root    218736 dic  2 17:11 libnspr4.so
+-rw-r--r--   1 root root    832160 dic  2 17:11 libnss3.so
+-rw-r--r--   1 root root    196408 dic  2 17:11 libnssutil3.so
+-rw-r--r--   1 root root  14458896 dic  2 17:11 libonnxruntime.so
+-rw-r--r--   1 root root     16360 dic  2 17:11 libplc4.so
+-rw-r--r--   1 root root     12424 dic  2 17:11 libplds4.so
+-rw-r--r--   1 root root    182000 dic  2 17:11 libsmime3.so
+-rw-r--r--   1 root root    402400 dic  2 17:11 libsoftokn3.so
+-rw-r--r--   1 root root    499720 dic  2 17:11 libssl3.so
+-rw-r--r--   1 root root 191973944 dic  2 17:11 libxul.so
+-rw-r--r--   1 root root      1449 dic  2 17:14 libxul.so.sig
+-rw-r--r--   1 root root  49783034 dic  2 17:11 omni.ja
+-rwxr-xr-x   1 root root    703264 dic  2 17:11 pingsender
+-rw-r--r--   1 root root       165 dic  2 16:27 platform.ini
+-rw-r--r--   1 root root      1535 dic  2 17:14 precomplete
+-rw-r--r--   1 root root         0 dic  2 17:11 removed-files
+-rwxr-xr-x   1 root root    313504 dic  2 17:11 updater
+-rw-r--r--   1 root root       638 dic  2 16:27 updater.ini
+-rw-r--r--   1 root root       132 dic  2 16:27 update-settings.ini
+=== du ===
+335M	/usr/lib/firefox
+184M	/usr/lib/firefox/libxul.so
+-rwxr-xr-x 1 root root 5,4K dic  2 17:11 /usr/lib/firefox/firefox
+-rwxr-xr-x 1 root root 645K dic  2 17:11 /usr/lib/firefox/firefox-bin
+-rw-r--r-- 1 root root 1,5K dic  2 17:14 /usr/lib/firefox/firefox-bin.sig
+-rw-r--r-- 1 root root 1,5K dic  2 17:14 /usr/lib/firefox/firefox.sig
+-rw-r--r-- 1 root root 184M dic  2 17:11 /usr/lib/firefox/libxul.so
+=== snap? ===
+ls: no se puede acceder a '/snap/firefox/current/usr/lib/firefox/': No existe el archivo o el directorio
+/usr/bin/firefox
+-rwxr-xr-x 1 root root 5520 dic  2 17:11 /usr/lib/firefox/firefox

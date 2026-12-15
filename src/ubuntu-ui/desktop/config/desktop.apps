@@ -1,0 +1,2 @@
+# apps started by /init (one command line per app)
+/usr/bin/zenity --info --text=Hola-seL4-desde-GTK3

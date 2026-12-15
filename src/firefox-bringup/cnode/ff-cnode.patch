@@ -1,0 +1,912 @@
+diff -Naur ff-pk-a/Makefile ff-pk-b/Makefile
+--- a/Makefile	2026-12-13 11:12:43.896584729 -0300
++++ b/Makefile	2026-12-13 11:28:08.834641792 -0300
+@@ -29,6 +29,10 @@
+ build/dynld_adapter.o: src/dynld_adapter.c src/dynld_adapter.h src/dynamic_loader.h src/syscall_core.h
+ 	$(CC) $(CFLAGS) -c src/dynld_adapter.c -o $@
+ 
++# ff-cnode: minimal DEFLATE decoder for the compressed embedded ramfs.
++build/inflate.o: src/inflate.c
++	$(CC) $(CFLAGS) -c src/inflate.c -o $@
++
+ # ff-page: F5 userspace network stack linked into the root task (socket
+ # bridge). Sources are unmodified F5 copies in src/f5 (see page/README).
+ F5_SRCS := tcpip_min dns_min net_api virtio_net_legacy
+@@ -36,9 +40,9 @@
+ build/%.o: src/f5/%.c src/f5/*.h
+ 	$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Isrc/f5 -c $< -o $@
+ 
+-out/root-task.elf: build/root_main.o build/syscall_core.o build/dynamic_loader.o build/dynld_adapter.o $(F5_OBJS) src/linker.ld
++out/root-task.elf: build/root_main.o build/syscall_core.o build/dynamic_loader.o build/dynld_adapter.o build/inflate.o $(F5_OBJS) src/linker.ld
+ 	mkdir -p out
+-	$(CC) $(LDFLAGS) build/root_main.o build/syscall_core.o build/dynamic_loader.o build/dynld_adapter.o $(F5_OBJS) -o $@
++	$(CC) $(LDFLAGS) build/root_main.o build/syscall_core.o build/dynamic_loader.o build/dynld_adapter.o build/inflate.o $(F5_OBJS) -o $@
+ 	ls -l $@; file $@
+ 
+ out/MANIFEST.txt: out/root-task.elf
+diff -Naur ff-pk-a/src/dynld_adapter.c ff-pk-b/src/dynld_adapter.c
+--- a/src/dynld_adapter.c	2026-12-12 12:20:57.190777788 -0300
++++ b/src/dynld_adapter.c	2026-12-13 11:38:32.978096418 -0300
+@@ -56,8 +56,9 @@
+         *buf = dyn->data; *len = dyn->len; *owner_out = dyn;
+         return 0;
+     }
+-    if (!node || node->type != NODE_FILE || !node->data) return -1;
+-    *buf = node->data; *len = node->len; *owner_out = (void *)node;
++    const unsigned char *nd = core_node_data(node);
++    if (!node || node->type != NODE_FILE || !nd) return -1;
++    *buf = nd; *len = node->len; *owner_out = (void *)node;
+     return 0;
+ }
+ 
+diff -Naur ff-pk-a/src/gen_ramfs.py ff-pk-b/src/gen_ramfs.py
+--- a/src/gen_ramfs.py	2026-12-13 06:53:22.160671109 -0300
++++ b/src/gen_ramfs.py	2026-12-13 11:36:50.066396660 -0300
+@@ -7,7 +7,7 @@
+ Synthesizes /etc/passwd,/etc/group (absent in B1) so BusyBox id resolves root.
+ Dev nodes are emitted by dispatcher itself, paths under /dev listed here as DEV.
+ """
+-import os, sys, re, subprocess, struct
++import os, sys, re, subprocess, struct, zlib
+ 
+ # --- guest syscall trampoline patching -------------------------------------
+ # seL4 x86_64 fast-syscall entry (handle_fastsyscall in traps.S) does NOT save
+@@ -81,9 +81,10 @@
+ 
+     ("bin/shmtest", "bin/shmtest", 0o755),
+     ("bin/shmtest2", "bin/shmtest2", 0o755),
++    ("bin/shmtest3", "bin/shmtest3", 0o755),
+     ("bin/chronotest", "bin/chronotest", 0o755),
+ ("bin/minish", "bin/minish", 0o755),
+-#       ("bin/fsmap", "bin/fsmap", 0o755),
++    ("bin/fsmap", "bin/fsmap", 0o755),
+ #       ("bin/t1", "bin/t1", 0o755),
+ #       ("bin/t2", "bin/t2", 0o755),
+     ("etc/os-release", "etc/os-release", 0o644),
+@@ -96,7 +97,7 @@
+     # unpatched `syscall` there would resume with a stale RSP (see the
+     # header comment). hello_dyn has no inline syscall sites itself
+     # (all in libc via PLT); libc/ld.so carry the wrappers ld.so uses.
+-#       ("bin/hello_dyn", "bin/hello_dyn", 0o755),
++    ("bin/hello_dyn", "bin/hello_dyn", 0o755),
+ #       ("bin/uname_dyn", "bin/uname_dyn", 0o755),
+ #       ("bin/hello_nopie", "bin/hello_nopie", 0o755),
+     # thread bring-up tests (optional): pthread via F4/ld.so and a static
+@@ -172,6 +173,17 @@
+     lines.append("};")
+     return "\n".join(lines)
+ 
++# ff-cnode: the root-task image frames are ~40% of the fixed 8192-slot root
++# CNode, so every KiB of embedded rootfs costs a slot forever. Files are
++# stored deflate-compressed and expanded on first use into LargePage-backed
++# arena memory (8 slots for 16 MiB) by the dispatcher's inflate.
++def cstore(data):
++    co = zlib.compressobj(9, zlib.DEFLATED, -15)  # raw DEFLATE, no zlib wrapper
++    c = co.compress(data) + co.flush()
++    if len(c) + 8 < len(data):
++        return c, len(c)
++    return data, 0
++
+ def esc(s):
+     return s.replace("\\", "\\\\").replace('"', '\\"')
+ 
+@@ -179,43 +191,46 @@
+ datas = []
+ ino = 2
+ for d in DIRS:
+-    nodes.append((d, "DIR", None, 0, "", 0, 0, 0o755, ino)); ino += 1
++    nodes.append((d, "DIR", None, 0, "", 0, 0, 0o755, ino, 0)); ino += 1
+ for i, (rp, sp, mode) in enumerate(FILES):
+     disk_path = os.path.join(ROOTFS, sp)
+     if not os.path.isfile(disk_path):
+         print(f"[gen_ramfs] SKIP missing optional file {rp} ({disk_path})")
+         continue
+-    data, _np = patch_guest_syscalls(open(disk_path, "rb").read(), disk_path, rp)
++    raw, _np = patch_guest_syscalls(open(disk_path, "rb").read(), disk_path, rp)
++    data, clen = cstore(raw)
+     nm = f"ramfs_file_{i}"
+     datas.append(cbytes(nm, data))
+-    nodes.append((rp, "FILE", nm, len(data), "", 0, 0, mode, ino)); ino += 1
++    nodes.append((rp, "FILE", nm, len(raw), "", 0, 0, mode, ino, clen)); ino += 1
+ for j, (rp, data) in enumerate(sorted(SYNTH.items())):
+     nm = f"ramfs_file_synth_{j}"
+-    datas.append(cbytes(nm, data))
+-    nodes.append((rp, "FILE", nm, len(data), "", 0, 0, 0o644, ino)); ino += 1
++    cdata, clen = cstore(data)
++    datas.append(cbytes(nm, cdata))
++    nodes.append((rp, "FILE", nm, len(data), "", 0, 0, 0o644, ino, clen)); ino += 1
+ for name, tgt in collect_symlinks():
+     if any(n[0] == name for n in nodes):
+         continue
+-    nodes.append((name, "SYMLINK", None, len(tgt), tgt, 0, 0, 0o777, ino)); ino += 1
++    nodes.append((name, "SYMLINK", None, len(tgt), tgt, 0, 0, 0o777, ino, 0)); ino += 1
+ # dev nodes (dispatcher special-cases anyway, listed for ls/stat)
+ for name, maj, minor in [("console", 5, 1), ("null", 1, 3), ("zero", 1, 5), ("tty", 5, 0), ("ttyS0", 4, 64)]:
+-    nodes.append((f"dev/{name}", "DEV", None, 0, "", maj, minor, 0o666, ino)); ino += 1
++    nodes.append((f"dev/{name}", "DEV", None, 0, "", maj, minor, 0o666, ino, 0)); ino += 1
+ # /usr/bin/ubuntu-direct in B1 is a script? include if regular small
+ p = os.path.join(ROOTFS, "usr/bin/ubuntu-direct")
+ if os.path.isfile(p) and not os.path.islink(p):
+     data = open(p, "rb").read()
+     if len(data) < 65536:
+-        data, _np = patch_guest_syscalls(data, p, "usr/bin/ubuntu-direct")
++        raw, _np = patch_guest_syscalls(data, p, "usr/bin/ubuntu-direct")
++        cdata, clen = cstore(raw)
+         nm = "ramfs_file_usrbin"
+-        datas.append(cbytes(nm, data))
+-        nodes.append(("usr/bin/ubuntu-direct", "FILE", nm, len(data), "", 0, 0, 0o755, ino)); ino += 1
++        datas.append(cbytes(nm, cdata))
++        nodes.append(("usr/bin/ubuntu-direct", "FILE", nm, len(raw), "", 0, 0, 0o755, ino, clen)); ino += 1
+ 
+ with open(OUT, "w") as f:
+     f.write("/* generated by gen_ramfs.py -- do not edit. Source rootfs: %s */\n" % ROOTFS)
+     f.write("\n".join(datas))
+     f.write("\nstatic const struct ramnode ramfs_nodes[] = {\n")
+-    for (path, typ, dn, ln, tgt, maj, minor, mode, ino_) in nodes:
+-        f.write(' { "%s", %s, %s, %u, "%s", %d, %d, 0%o, %sULL, 0 },\n' % (
+-            esc(path), "NODE_" + typ, dn if dn else "0", ln, esc(tgt), maj, minor, mode, ino_))
++    for (path, typ, dn, ln, tgt, maj, minor, mode, ino_, clen) in nodes:
++        f.write(' { "%s", %s, %s, %u, "%s", %d, %d, 0%o, %sULL, 0, %u },\n' % (
++            esc(path), "NODE_" + typ, dn if dn else "0", ln, esc(tgt), maj, minor, mode, ino_, clen))
+     f.write("};\nstatic const unsigned ramfs_nodes_count = %d;\n" % len(nodes))
+ print(f"wrote {OUT}: {len(nodes)} nodes, rootfs={ROOTFS}")
+diff -Naur ff-pk-a/src/inflate.c ff-pk-b/src/inflate.c
+--- a/src/inflate.c	1969-12-31 21:00:00.000000000 -0300
++++ b/src/inflate.c	2026-12-13 11:28:01.532377872 -0300
+@@ -0,0 +1,134 @@
++/* Minimal DEFLATE (RFC 1951) decoder for the ff-cnode ramfs compression.
++ * No zlib wrapper, no allocation: caller provides output buffer. */
++#include <stdio.h>
++#include <string.h>
++#include <stdlib.h>
++
++struct inf { const unsigned char *in; unsigned long long inlen, ip; unsigned bitbuf; int bitcnt; };
++static int inf_get(struct inf *s, int n)
++{
++    while (s->bitcnt < n) {
++        if (s->ip >= s->inlen) return -1;
++        s->bitbuf |= (unsigned)s->in[s->ip++] << s->bitcnt;
++        s->bitcnt += 8;
++    }
++    int v = (int)(s->bitbuf & ((1u << n) - 1));
++    s->bitbuf >>= n; s->bitcnt -= n;
++    return v;
++}
++struct huff { unsigned short count[16]; unsigned short sym[288]; };
++static void huff_build(struct huff *h, const unsigned char *lens, int n)
++{
++    int i; unsigned short offs[16];
++    for (i = 0; i < 16; i++) h->count[i] = 0;
++    for (i = 0; i < n; i++) h->count[lens[i]]++;
++    h->count[0] = 0;
++    unsigned short off = 0;
++    for (i = 1; i < 16; i++) { offs[i] = off; off = (unsigned short)(off + h->count[i]); }
++    for (i = 0; i < n; i++) if (lens[i]) h->sym[offs[lens[i]]++] = (unsigned short)i;
++}
++static int huff_decode(struct inf *s, const struct huff *h)
++{
++    int code = 0, first = 0, index = 0;
++    for (int len = 1; len < 16; len++) {
++        int b = inf_get(s, 1); if (b < 0) return -1;
++        code |= b;
++        int count = h->count[len];
++        if (code - first < count) return h->sym[index + (code - first)];
++        index += count; first = (first + count) << 1; code <<= 1;
++    }
++    return -1;
++}
++static const unsigned short lbase[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
++static const unsigned char lext[29] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
++static const unsigned short dbase[30] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
++static const unsigned char dext[30] = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
++
++/* returns decompressed length or -1 */
++long long ff_inflate(const unsigned char *in, unsigned long long inlen, unsigned char *out, unsigned long long outcap)
++{
++    struct inf s = { in, inlen, 0, 0, 0 };
++    unsigned long long op = 0;
++    int last = 0;
++    static struct huff lit, dist; static unsigned char lens[320];
++    while (!last) {
++        last = inf_get(&s, 1); if (last < 0) return -1;
++        int type = inf_get(&s, 2); if (type < 0) return -1;
++        if (type == 0) {
++            s.bitbuf = 0; s.bitcnt = 0;
++            if (s.ip + 4 > s.inlen) return -1;
++            unsigned len = s.in[s.ip] | (s.in[s.ip+1] << 8);
++            unsigned nlen = s.in[s.ip+2] | (s.in[s.ip+3] << 8);
++            s.ip += 4;
++            if ((len ^ 0xffff) != nlen) return -1;
++            if (s.ip + len > s.inlen || op + len > outcap) return -1;
++            memcpy(out + op, s.in + s.ip, len); s.ip += len; op += len;
++            continue;
++        }
++        if (type == 1) {
++            int i;
++            for (i = 0; i < 144; i++) lens[i] = 8;
++            for (; i < 256; i++) lens[i] = 9;
++            for (; i < 280; i++) lens[i] = 7;
++            for (; i < 288; i++) lens[i] = 8;
++            huff_build(&lit, lens, 288);
++            for (i = 0; i < 30; i++) lens[i] = 5;
++            huff_build(&dist, lens, 30);
++        } else if (type == 2) {
++            int hlit = inf_get(&s, 5), hdist = inf_get(&s, 5), hclen = inf_get(&s, 4);
++            if (hlit < 0 || hdist < 0 || hclen < 0) return -1;
++            hlit += 257; hdist += 1; hclen += 4;
++            static const unsigned char ord[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
++            unsigned char cl[19];
++            memset(cl, 0, sizeof cl);
++            for (int i = 0; i < hclen; i++) { int v = inf_get(&s, 3); if (v < 0) return -1; cl[ord[i]] = (unsigned char)v; }
++            struct huff ch; huff_build(&ch, cl, 19);
++            int n = 0;
++            while (n < hlit + hdist) {
++                int sym = huff_decode(&s, &ch); if (sym < 0) return -1;
++                if (sym < 16) lens[n++] = (unsigned char)sym;
++                else {
++                    int rep; unsigned char val = 0;
++                    if (sym == 16) { if (n == 0) return -1; val = lens[n-1]; rep = inf_get(&s, 2); if (rep < 0) return -1; rep += 3; }
++                    else if (sym == 17) { rep = inf_get(&s, 3); if (rep < 0) return -1; rep += 3; }
++                    else { rep = inf_get(&s, 7); if (rep < 0) return -1; rep += 11; }
++                    if (n + rep > hlit + hdist) return -1;
++                    while (rep--) lens[n++] = val;
++                }
++            }
++            huff_build(&lit, lens, hlit);
++            huff_build(&dist, lens + hlit, hdist);
++        } else return -1;
++        for (;;) {
++            int sym = huff_decode(&s, &lit); if (sym < 0) return -1;
++            if (sym < 256) { if (op >= outcap) return -1; out[op++] = (unsigned char)sym; }
++            else if (sym == 256) break;
++            else {
++                sym -= 257; if (sym >= 29) return -1;
++                int extra = inf_get(&s, lext[sym]); if (extra < 0) return -1;
++                unsigned len = lbase[sym] + (unsigned)extra;
++                int dsym = huff_decode(&s, &dist); if (dsym < 0 || dsym >= 30) return -1;
++                int dextra = inf_get(&s, dext[dsym]); if (dextra < 0) return -1;
++                unsigned d = dbase[dsym] + (unsigned)dextra;
++                if (d > op || op + len > outcap) return -1;
++                for (unsigned k = 0; k < len; k++) { out[op] = out[op - d]; op++; }
++            }
++        }
++    }
++    return (long long)op;
++}
++
++#ifdef TEST_MAIN
++int main(int argc, char **argv)
++{
++    if (argc < 3) { fprintf(stderr, "usage: %s in.z out\n", argv[0]); return 2; }
++    FILE *f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
++    unsigned char *in = malloc(n); if (fread(in, 1, n, f) != (size_t)n) return 2; fclose(f);
++    unsigned char *out = malloc(512u << 20);
++    long long r = ff_inflate(in, n, out, 512u << 20);
++    if (r < 0) { fprintf(stderr, "inflate FAILED\n"); return 1; }
++    f = fopen(argv[2], "wb"); fwrite(out, 1, r, f); fclose(f);
++    fprintf(stderr, "ok %lld bytes\n", r);
++    return 0;
++}
++#endif
+diff -Naur ff-pk-a/src/root_main.c ff-pk-b/src/root_main.c
+--- a/src/root_main.c	2026-12-13 09:06:31.898474947 -0300
++++ b/src/root_main.c	2026-12-13 11:34:00.896958233 -0300
+@@ -446,6 +446,17 @@
+ static struct pageent *find_page(struct proc *p, uint64_t va_page);
+ static void vm_demote_large(struct proc *p, int idx, uint64_t start, uint64_t end);
+ static int page_map_guest_span(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t span);
++/* ff-cnode: PT/PD/PDPT cap cache with slot reuse. It used to append only,
++ * so after enough demote/promote cycles nptcache hit MAX_PTCACHE and every
++ * further table map failed with -300 even with all entries unused. */
++static int ptcache_put(struct proc *p, uint64_t key, uint32_t cap)
++{
++    for (int i = 0; i < p->nptcache; i++)
++        if (!p->ptcache[i].used) { p->ptcache[i].key = key; p->ptcache[i].cap = cap; p->ptcache[i].used = 1; return 0; }
++    if (p->nptcache >= MAX_PTCACHE) return -300;
++    p->ptcache[p->nptcache].key = key; p->ptcache[p->nptcache].cap = cap; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++    return 0;
++}
+ static int ensure_tables(struct proc *p, uint64_t va)
+ {
+     /* All Map invocations take the PML4 cap as transfer cap (kernel
+@@ -469,8 +480,7 @@
+         word slot; int e = alloc_object_evict(p, 5 /*PDPT*/, 12, &slot); if (e) return e;
+         word caps[1] = { p->pml4_cap }; word mrs[2] = { pml4_idx << 39, 0 };
+         e = invoke(slot, 33 /*PDPT_Map*/, mrs, 2, caps, 1, out); if (e) { plat_log("[disp] PDPT_Map err=%d pdpt=%lu pml4=%lu va=%lx\n", e, slot, p->pml4_cap, va); return -200 - e; }
+-        if (p->nptcache >= MAX_PTCACHE) return -300;
+-        p->ptcache[p->nptcache].key = key_pdpt; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++        { int pte_ = ptcache_put(p, key_pdpt, slot); if (pte_) return pte_; }
+         pdpt_cap = slot;
+     }
+     if (!pd_cap) {
+@@ -478,8 +488,7 @@
+         word slot; int e = alloc_object_evict(p, 11 /*PD*/, 12, &slot); if (e) return e;
+         word caps[1] = { p->pml4_cap }; word mrs[2] = { vaddr, 0 };
+         e = invoke(slot, 35 /*PD_Map*/, mrs, 2, caps, 1, out); if (e) { plat_log("[disp] PD_Map err=%d pd=%lu pdpt=%lu vaddr=%lx va=%lx\n", e, slot, pdpt_cap, vaddr, va); return -400 - e; }
+-        if (p->nptcache >= MAX_PTCACHE) return -300;
+-        p->ptcache[p->nptcache].key = key_pd; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++        { int pte_ = ptcache_put(p, key_pd, slot); if (pte_) return pte_; }
+         pd_cap = slot;
+     }
+     if (!pt_cap) {
+@@ -509,8 +518,7 @@
+             }
+         }
+         if (e) { plat_log("[disp] PT_Map err=%d pt=%lu pd=%lu vaddr=%lx va=%lx\n", e, slot, pd_cap, vaddr, va); return -500 - e; }
+-        if (p->nptcache >= MAX_PTCACHE) return -300;
+-        p->ptcache[p->nptcache].key = key_pt; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++        { int pte_ = ptcache_put(p, key_pt, slot); if (pte_) return pte_; }
+         pt_cap = slot;
+     }
+     return 0;
+@@ -633,13 +641,148 @@
+ static void swap_free(int idx);
+ static int is_recent_fault(uint64_t va);
+ static word slot_alloc_evict(struct proc *p);
++/* ff-cnode: real LRU aging. Every reference to a resident page (fault,
++ * remap, swap-in) refreshes its stamp; the eviction scan picks the oldest.
++ * Before this, a page re-faulted after eviction kept its old stamp and was
++ * immediately chosen again (ping-pong). The 0x8000 bit marks a file page
++ * whose content differs from the file (dirty): a touch must preserve it. */
++static void touch_page(struct proc *p, int idx)
++{
++    uint16_t a = p->page_age[idx];
++    p->page_age[idx] = (uint16_t)((a & 0x8000) | (evict_clock++ & 0x7fff));
++}
+ static uint8_t *page_arena_base; /* ff-page: per-proc page registry arena */
+ static int ensure_pd(struct proc *p, uint64_t va, int *pt_present);
++static struct filemap *vm_find_filemap(struct proc *p, uint64_t va);
+ static int page_map_guest_span(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t span);
+ static int large_win_map(word cap);
+ static void large_win_unmap(word cap);
+ const char *ff_fs_path(uint32_t id); /* defined with the FF-FS block */
+ int vm_map_zero_page(struct proc *p, uint64_t va_page) { return vm_map_page_at(p, va_page); }
++/* ---------- ff-cnode: re-collapse a fragmented 2 MiB chunk ----------
++ * A chunk that was demoted (ff-assert PT conflict or a munmap split) keeps a
++ * PageTable plus up to 512 4 KiB entries (frames, swap slots, holes). Each
++ * resident 4K frame is one root-CNode slot forever; under pressure that is
++ * what exhausts the CNode. This routine copies every 4K/swap content into a
++ * fresh LargePage window, unmaps the 4K frames from the guest, unmaps the
++ * PageTable and installs one LargePage (1 cap for 512 pages).
++ * Failure before the PT is gone restores the guest mappings and leaves the
++ * chunk as it was. */
++#define PROMO_MAX 512
++static uint32_t promo_cap[PROMO_MAX];
++static uint16_t promo_idx[PROMO_MAX];
++static int promo_ncap;
++static uint32_t promo_ok, promo_try, promo_fail[8], promo_absorb;
++static uint64_t promo_bad[4]; static int promo_bad_i;
++static uint64_t promo_active; /* chunk whose entries must not be evicted mid-promotion */
++static void del_pageent(struct proc *p, int idx)
++{
++    p->pages[idx] = p->pages[p->npages - 1];
++    p->page_age[idx] = p->page_age[p->npages - 1];
++    p->npages--;
++}
++static void promo_stamp(uint64_t chunk) { promo_bad[promo_bad_i++ & 3] = chunk; }
++static int promote_chunk(struct proc *p, uint64_t chunk, int has_pt)
++{
++    uint64_t pml4_idx = (chunk >> 39) & 511, pdpt_idx = (chunk >> 30) & 511, pd_idx = (chunk >> 21) & 511;
++    uint64_t key_pt = 0x100000000ULL | (pml4_idx << 18) | (pdpt_idx << 9) | pd_idx;
++    int pt_idx = -1; uint32_t pt_cap = 0;
++    if (has_pt) {
++        for (int i = 0; i < p->nptcache; i++)
++            if (p->ptcache[i].used && p->ptcache[i].key == key_pt) { pt_idx = i; pt_cap = p->ptcache[i].cap; break; }
++        if (pt_idx < 0) return 0; /* PT in the PD slot but not addressable from the cache */
++    }
++    int nent = 0;
++    for (int i = 0; i < p->npages; i++) {
++        struct pageent *e = &p->pages[i];
++        uint64_t ps = e->va, pd = e->va + (uint64_t)(e->span ? e->span : 1) * 4096;
++        if (ps < chunk + LARGE_PAGE_SIZE && pd > chunk) {
++            if (e->span > 1) return 0;      /* another LargePage overlaps: leave it */
++            if (e->kind == PG_IPC) return 0; /* kernel-shared IPC buffer: never move */
++            if (e->kind == PG_SHM) return 0; /* shared view: must stay aliased to the master frame */
++            nent++;
++        }
++    }
++    if (nent < 8) return 0;                 /* not worth the copy */
++    for (int k = 0; k < 4; k++) if (promo_bad[k] == chunk) return 0;
++    promo_try++;
++    promo_active = chunk;
++    word lslot; int er = alloc_object_evict(p, 9 /*LargePage*/, 21, &lslot);
++    if (er) { promo_fail[0]++; promo_active = 0; promo_stamp(chunk); return 0; }
++    er = large_win_map(lslot);
++    if (er) { delete_cap(lslot); promo_fail[1]++; promo_active = 0; promo_stamp(chunk); return 0; }
++    memset((void *)(uintptr_t)LARGE_WINDOW_VA, 0, LARGE_PAGE_SIZE);
++    promo_ncap = 0;
++    for (uint64_t va = chunk; va < chunk + LARGE_PAGE_SIZE; va += 4096) {
++        struct pageent *e = find_page(p, va);
++        if (!e || e->kind == PG_SWAP || !e->frame_cap) continue;
++        uint32_t fcap = e->frame_cap;
++        if (e->mapped) {
++            word out[4]; int ue = invoke(fcap, 40 /*Page_Unmap*/, 0, 0, 0, 0, out);
++            if (ue) { plat_log("[disp] promote unmap err=%d va=%lx\n", ue, va); promo_fail[2]++; goto restore; }
++            e->mapped = 0;
++        }
++        int wm = window_map(fcap); /* may allocate: do not use e afterwards */
++        if (wm) { plat_log("[disp] promote win err=%d va=%lx cap=%u\n", wm, va, fcap); promo_fail[2]++; goto restore; }
++        memcpy((void *)(uintptr_t)(LARGE_WINDOW_VA + (va - chunk)), (void *)(uintptr_t)WINDOW_VA, 4096);
++        window_unmap(fcap);
++        promo_cap[promo_ncap] = fcap;
++        promo_idx[promo_ncap] = (uint16_t)((va - chunk) >> 12);
++        promo_ncap++;
++    }
++    /* Pages with no registry entry may still be file-backed: an earlier
++     * demote skipped them as clean (content == file) and dropped the frame.
++     * The LargePage must reproduce them from the file, or the guest would
++     * execute zeros. */
++    for (uint64_t va = chunk; va < chunk + LARGE_PAGE_SIZE; va += 4096) {
++        if (find_page(p, va)) continue;
++        struct filemap *fm = vm_find_filemap(p, va);
++        if (!fm) continue;
++        uint64_t foff = fm->file_off + (va - fm->start);
++        unsigned char *dst = (unsigned char *)(uintptr_t)(LARGE_WINDOW_VA + (va - chunk));
++        int r = ff_fs_pread(fm->ff_id, foff, dst, 4096);
++        if (r < 0) { plat_log("[disp] promote file fill FAILED va=%lx id=%u off=%lx err=%d\n", va, fm->ff_id, foff, r); promo_fail[6]++; goto restore; }
++        if (r < 4096) memset(dst + r, 0, 4096 - r);
++    }
++    if (has_pt) {
++        word out[4]; int ue = invoke(pt_cap, 38 /*PageTable_Unmap*/, 0, 0, 0, 0, out);
++        if (ue) { plat_log("[disp] promote PT_Unmap err=%d pt=%lu\n", ue, pt_cap); promo_fail[3]++; goto restore; }
++        delete_cap(pt_cap);
++        p->ptcache[pt_idx].used = 0;
++    }
++    /* absorb swap slots and holes; drop the copied 4K caps */
++    for (uint64_t va = chunk; va < chunk + LARGE_PAGE_SIZE; va += 4096) {
++        struct pageent *e = find_page(p, va);
++        if (!e) continue;
++        if (e->kind == PG_SWAP) {
++            memcpy((void *)(uintptr_t)(LARGE_WINDOW_VA + (va - chunk)), swap_base + (uint64_t)e->frame_cap * 4096, 4096);
++            swap_free((int)e->frame_cap);
++        } else if (e->frame_cap && e->kind != PG_HOLE) {
++            delete_cap(e->frame_cap);
++        }
++        del_pageent(p, (int)(e - p->pages));
++    }
++    large_win_unmap(lslot);
++    if (add_page(p, chunk, lslot, PG_ZERO)) { delete_cap(lslot); promo_fail[4]++; promo_active = 0; promo_stamp(chunk); return 0; }
++    { struct pageent *na = find_page(p, chunk); if (na) { na->span = 512; touch_page(p, (int)(na - p->pages)); } }
++    int me = page_map_guest_span(p, chunk, lslot, 512);
++    promo_active = 0;
++    if (me) {
++        plat_log("[disp] promote MAP FAIL chunk=%lx err=%d (LargePage keeps the content; guest unmapped)\n", chunk, me);
++        promo_fail[5]++; return -1;
++    }
++    promo_ok++; promo_absorb += (uint32_t)promo_ncap;
++    if ((promo_ok & 7) == 1)
++        plat_log("[disp] promote OK chunk=%lx entries=%d caps_absorbed=%u total=%u (try=%u)\n", chunk, nent, promo_ncap, promo_absorb, promo_try);
++    return 1;
++restore:
++    for (int k = 0; k < promo_ncap; k++) page_map_guest(p, chunk + (uint64_t)promo_idx[k] * 4096, promo_cap[k]);
++    large_win_unmap(lslot);
++    delete_cap(lslot);
++    promo_active = 0;
++    promo_stamp(chunk);
++    return 0;
++}
+ int vm_map_page_at(struct proc *p, uint64_t va_page)
+ {
+     va_page &= PAGE_MASK;
+@@ -662,9 +805,10 @@
+             if (!e) { add_page(p, va_page, sslot, PG_ZERO); e = find_page(p, va_page); }
+             if (e) { e->frame_cap = sslot; e->kind = PG_ZERO; e->mapped = 0; e->span = 1; }
+             static int nsw; if ((nsw++ & 63) == 0) plat_log("[swap] in va=%lx si=%d used=%d\n", va_page, si, swap_used);
++            { struct pageent *ne = find_page(p, va_page); if (ne) touch_page(p, (int)(ne - p->pages)); }
+             return page_map_guest(p, va_page, sslot);
+         }
+-        if (e->frame_cap) return page_map_guest(p, va_page, e->frame_cap);
++        if (e->frame_cap) { touch_page(p, (int)(e - p->pages)); return page_map_guest(p, va_page, e->frame_cap); }
+         /* ff-page: reservation hole (demoted zero anon page): allocate a
+          * fresh zero page and fill the existing entry below. */
+     }
+@@ -674,22 +818,32 @@
+      * and no page table exists there (LargePage_Map needs a PD entry). */
+     {
+         uint64_t chunk = va_page & ~(LARGE_PAGE_SIZE - 1);
+-        int busy = 0;
+-        for (int i = 0; i < p->npages && !busy; i++) {
++        int busy = 0, holes = 0;
++        for (int i = 0; i < p->npages; i++) {
+             struct pageent *pe = &p->pages[i];
+             uint64_t ps = pe->va, pd = pe->va + (uint64_t)(pe->span ? pe->span : 1) * 4096;
+-            if (ps < chunk + LARGE_PAGE_SIZE && pd > chunk) busy = 1;
++            if (ps < chunk + LARGE_PAGE_SIZE && pd > chunk) {
++                if (pe->span == 1 && pe->kind == PG_HOLE) holes++;
++                else busy = 1;
++            }
+         }
+         int ptp = 0;
+-        int pe2 = busy ? -1 : ensure_pd(p, chunk, &ptp);
+-        if (!busy && pe2 == 0 && !ptp) {
++        int pe2 = ensure_pd(p, chunk, &ptp);
++        if (pe2 == 0 && !busy && !ptp) {
++            /* drop overlapping reservation holes: the LargePage covers them */
++            for (int i = p->npages - 1; holes > 0 && i >= 0; i--) {
++                struct pageent *pe = &p->pages[i];
++                if (pe->span == 1 && pe->kind == PG_HOLE && pe->va >= chunk && pe->va < chunk + LARGE_PAGE_SIZE) {
++                    del_pageent(p, i); holes--;
++                }
++            }
+             word lslot; int ler = alloc_object_evict(p, 9 /*LargePage*/, 21, &lslot);
+             if (!ler) {
+                 ler = large_win_map(lslot);
+                 if (!ler) { memset((void *)(uintptr_t)LARGE_WINDOW_VA, 0, LARGE_PAGE_SIZE); large_win_unmap(lslot); }
+                 if (!ler) {
+                     if (add_page(p, chunk, lslot, PG_ZERO)) { plat_log("[disp] add_page FULL pid=%d va=%lx npages=%d\n", p->pid, chunk, p->npages); delete_cap(lslot); return -800; }
+-                    { struct pageent *na = find_page(p, chunk); if (na) { na->span = 512; p->page_age[na - p->pages] = (uint16_t)(evict_clock++ & 0x7fff); } }
++                    { struct pageent *na = find_page(p, chunk); if (na) { na->span = 512; touch_page(p, (int)(na - p->pages)); } }
+                     ler = page_map_guest_span(p, chunk, lslot, 512);
+                     if (!ler) {
+                         static int nanon;
+@@ -700,6 +854,12 @@
+                     plat_log("[disp] anon large guest map err=%d va=%lx; falling back 4K\n", ler, chunk);
+                 } else delete_cap(lslot);
+             }
++        } else if (pe2 == 0 && (ptp || busy)) {
++            /* fragmented chunk (a PT and/or leftover entries): try to
++             * collapse it back into one LargePage before spending a slot */
++            int pr = promote_chunk(p, chunk, ptp);
++            if (pr == 1) return 0;
++            if (pr < 0) return -1;
+         }
+     }
+     word slot; int er = alloc_object_evict(p, 8 /*Page*/, 12, &slot); if (er) return er;
+@@ -708,6 +868,7 @@
+     memset((void *)(uintptr_t)WINDOW_VA, 0, 4096);
+     win_end(p, va_page, slot, _was);
+     if (add_page(p, va_page, slot, PG_ZERO)) { plat_log("[disp] add_page FULL pid=%d va=%lx npages=%d\n", p->pid, va_page, p->npages); delete_cap(slot); return -800; }
++    { struct pageent *na = find_page(p, va_page); if (na) touch_page(p, (int)(na - p->pages)); }
+     return page_map_guest(p, va_page, slot);
+ }
+ int vm_unmap_page(struct proc *p, uint64_t va_page)
+@@ -1437,7 +1598,7 @@
+     int e = core_resolve_file(p, path, 1, &node, &dyn, norm);
+     if (e) { LOG("[disp] exec pid=%d path=%s resolve err=%d\n", p->pid, path, e); return e; }
+     const unsigned char *data; uint32_t len;
+-    if (dyn) { data = dyn->data; len = dyn->len; } else { data = node->data; len = node->len; }
++    if (dyn) { data = dyn->data; len = dyn->len; } else { data = core_node_data(node); len = node->len; }
+     if (!data) {
+         if (node && node->ff_id)
+             LOG("[disp] exec %s: FF-FS disk file (id=%u) needs file-backed mmap/exec; ff_fs_pread(0..%lu) interface ready\n",
+@@ -1645,16 +1806,14 @@
+         word slot; int er = alloc_object(5 /*PDPT*/, 12, &slot); if (er) return er;
+         word caps[1] = { p->pml4_cap }; word mrs[2] = { pml4_idx << 39, 0 };
+         er = invoke(slot, 33 /*PDPT_Map*/, mrs, 2, caps, 1, out); if (er) return -200 - er;
+-        if (p->nptcache >= MAX_PTCACHE) return -300;
+-        p->ptcache[p->nptcache].key = key_pdpt; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++        { int pte_ = ptcache_put(p, key_pdpt, slot); if (pte_) return pte_; }
+     }
+     if (!pd_cap) {
+         uint64_t vaddr = (pml4_idx << 39) | (pdpt_idx << 30);
+         word slot; int er = alloc_object(11 /*PD*/, 12, &slot); if (er) return er;
+         word caps[1] = { p->pml4_cap }; word mrs[2] = { vaddr, 0 };
+         er = invoke(slot, 35 /*PD_Map*/, mrs, 2, caps, 1, out); if (er) return -400 - er;
+-        if (p->nptcache >= MAX_PTCACHE) return -300;
+-        p->ptcache[p->nptcache].key = key_pd; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++        { int pte_ = ptcache_put(p, key_pd, slot); if (pte_) return pte_; }
+     }
+     return 0;
+ }
+@@ -1792,6 +1951,7 @@
+         for (int i = 0; i < p->npages; i++) {
+             struct pageent *e = &p->pages[i];
+             if (e->kind != PG_FILE || e->span > 1 || !e->mapped) continue;
++            if (promo_active && e->va >= promo_active && e->va < promo_active + LARGE_PAGE_SIZE) continue;
+             if (is_recent_fault(e->va)) continue;
+             if (p->page_age[i] & 0x8000) continue; /* known dirty */
+             uint32_t age = (uint16_t)((evict_clock & 0x7fff) - (p->page_age[i] & 0x7fff)) & 0x7fff;
+@@ -1800,15 +1960,15 @@
+         if (best < 0) { ev_reason[0]++; return 0; }
+         struct pageent *e = &p->pages[best];
+         struct filemap *fm = vm_find_filemap(p, e->va);
+-        if (!fm) { ev_reason[0]++; p->page_age[best] = (uint16_t)evict_clock; continue; }
++        if (!fm) { ev_reason[0]++; touch_page(p, best); continue; }
+         uint64_t foff = fm->file_off + (e->va - fm->start);
+         int r = ff_fs_pread(fm->ff_id, foff, tmp, 4096);
+-        if (r < 0) { ev_reason[1]++; p->page_age[best] = (uint16_t)evict_clock; continue; }
++        if (r < 0) { ev_reason[1]++; touch_page(p, best); continue; }
+         int _was;
+         int we = win_begin(p, e->va, e->frame_cap, &_was);
+         if (we) { ev_reason[2]++;
+             if (ev_reason[2] < 5) LOG("[disp] evict win fail va=%lx err=%d\n", e->va, we);
+-            p->page_age[best] = (uint16_t)evict_clock; continue; }
++            touch_page(p, best); continue; }
+         unsigned char *g = (unsigned char *)(uintptr_t)WINDOW_VA;
+         int same = 1;
+         for (int k = 0; k < 4096; k++) {
+@@ -1979,23 +2139,38 @@
+         for (int i = 0; i < p->npages; i++) {
+             struct pageent *e = &p->pages[i];
+             if (e->kind == PG_IPC || e->kind == PG_HOLE || e->kind == PG_SWAP || e->kind == PG_SHM || !e->frame_cap || e->span > 1) continue;
++            if (promo_active && e->va >= promo_active && e->va < promo_active + LARGE_PAGE_SIZE) continue;
+             if (is_recent_fault(e->va)) continue;
+             uint32_t age = (uint16_t)((evict_clock & 0x7fff) - (p->page_age[i] & 0x7fff)) & 0x7fff;
+             if (best < 0 || age > best_age) { best = i; best_age = age; }
+         }
+         if (best < 0) return 0;
+         if (swap_out_page(p, best)) return 1;
+-        p->page_age[best] = (uint16_t)(evict_clock++ & 0x7fff);
++        touch_page(p, best);
+     }
+     return 0;
+ }
+ 
+ /* Per-proc page-registry arena: MAX_PROC LargePages retyped in one window and
+  * mapped at PAGE_ARENA_VA. Keeps the 12+ MiB registry out of the root image
+- * BSS (each image frame costs one of the ~8k CNode slots). */
++ * BSS (each image frame costs one of the ~8k CNode slots). The last
++ * RAMFS_ARENA_LARGE LargePages hold the lazily expanded ramfs files
++ * (ff-cnode): 16 MiB for the whole embedded rootfs at 8 caps. */
++#define RAMFS_ARENA_LARGE 8
++#define DYNPOOL_ARENA_LARGE 8   /* 16 MiB for /dev/shm + /tmp dyn files (was 1 MiB in BSS) */
++static unsigned char *ramfs_arena_base;
++static uint64_t ramfs_arena_used;
++unsigned char *plat_ramfs_alloc(uint64_t len)
++{
++    uint64_t al = (len + 15) & ~15ULL;
++    if (!ramfs_arena_base || ramfs_arena_used + al > (uint64_t)RAMFS_ARENA_LARGE * LARGE_PAGE_SIZE) return 0;
++    unsigned char *r = ramfs_arena_base + ramfs_arena_used;
++    ramfs_arena_used += al;
++    return r;
++}
+ int plat_page_arena_reserve(void)
+ {
+-    uint64_t need = (uint64_t)MAX_PROC * PAGE_ARENA_STRIDE;
++    uint64_t need = (uint64_t)(MAX_PROC + RAMFS_ARENA_LARGE + DYNPOOL_ARENA_LARGE) * PAGE_ARENA_STRIDE;
+     int best = -1; uint64_t bestoff = ~0ULL;
+     for (int i = 0; i < nuts; i++) {
+         if (uts[i].is_device || uts[i].exhausted) continue;
+@@ -2007,18 +2182,18 @@
+     }
+     if (best < 0) { plat_log("[arena] BLOCKED no untyped fits %lu MiB\n", need >> 20); return -1; }
+     word base = 0;
+-    for (int k = 0; k < MAX_PROC; k++) {
++    for (int k = 0; k < MAX_PROC + RAMFS_ARENA_LARGE + DYNPOOL_ARENA_LARGE; k++) {
+         word s = slot_alloc();
+         if (!s) { plat_log("[arena] BLOCKED no slot k=%d\n", k); return -1; }
+         if (k == 0) base = s;
+         else if (s != base + (word)k) { plat_log("[arena] BLOCKED slots not consecutive k=%d\n", k); return -1; }
+     }
+     word caps[1] = { ROOT_CNODE_CAP }; word out[4];
+-    word mrs[6] = { 9 /*LargePage*/, 21, 0, 0, base, MAX_PROC };
++    word mrs[6] = { 9 /*LargePage*/, 21, 0, 0, base, MAX_PROC + RAMFS_ARENA_LARGE + DYNPOOL_ARENA_LARGE };
+     int e = invoke(uts[best].cap, 1 /*UntypedRetype*/, mrs, 6, caps, 1, out);
+     if (e) { plat_log("[arena] BLOCKED retype err=%d\n", e); return -1; }
+     uts[best].offset = bestoff + need;
+-    for (int k = 0; k < MAX_PROC; k++) {
++    for (int k = 0; k < MAX_PROC + RAMFS_ARENA_LARGE + DYNPOOL_ARENA_LARGE; k++) {
+         uint64_t va = PAGE_ARENA_VA + (uint64_t)k * PAGE_ARENA_STRIDE;
+         int ptp = 0; int pe = ensure_pd(&root_vspace_holder, va, &ptp);
+         if (pe || ptp) { plat_log("[arena] BLOCKED ensure_pd k=%d err=%d ptp=%d\n", k, pe, ptp); return -1; }
+@@ -2028,8 +2203,13 @@
+         if (e) { plat_log("[arena] BLOCKED PageMap k=%d err=%d\n", k, e); return -1; }
+     }
+     page_arena_base = (uint8_t *)(uintptr_t)PAGE_ARENA_VA;
+-    plat_log("[arena] ready procs=%d slots=[%lu,%lu) va=%lx stride=%lx\n",
+-             MAX_PROC, base, base + MAX_PROC, PAGE_ARENA_VA, (uint64_t)PAGE_ARENA_STRIDE);
++    ramfs_arena_base = page_arena_base + (uint64_t)MAX_PROC * PAGE_ARENA_STRIDE;
++    ramfs_arena_used = 0;
++    core_set_dyn_pool(ramfs_arena_base + (uint64_t)RAMFS_ARENA_LARGE * PAGE_ARENA_STRIDE,
++                      (uint64_t)DYNPOOL_ARENA_LARGE * LARGE_PAGE_SIZE);
++    plat_log("[arena] ready procs=%d ramfs_large=%d dynpool_large=%d slots=[%lu,%lu) va=%lx stride=%lx\n",
++             MAX_PROC, RAMFS_ARENA_LARGE, DYNPOOL_ARENA_LARGE, base,
++             base + MAX_PROC + RAMFS_ARENA_LARGE + DYNPOOL_ARENA_LARGE, PAGE_ARENA_VA, (uint64_t)PAGE_ARENA_STRIDE);
+     return 0;
+ }
+ 
+@@ -2066,9 +2246,10 @@
+         else by[e->kind]++;
+     }
+     int pts = 0; for (int i = 0; i < p->nptcache; i++) if (p->ptcache[i].used) pts++;
+-    plat_log("[pstat] npages=%d holes=%d swap=%d large=%d 4k(elf=%d stk=%d heap=%d mmap=%d ipc=%d zero=%d file=%d) ptcache=%d cursor=%lu free_n=%d mmap_cursor=%lx\n",
++    plat_log("[pstat] npages=%d holes=%d swap=%d large=%d 4k(elf=%d stk=%d heap=%d mmap=%d ipc=%d zero=%d file=%d) ptcache=%d cursor=%lu free_n=%d mmap_cursor=%lx promote(ok=%u try=%u fail=%u,%u,%u,%u,%u,%u absorbed=%u)\n",
+              p->npages, holes, swapped, spans, by[PG_ELF], by[PG_STACK], by[PG_HEAP], by[PG_MMAP], by[PG_IPC], by[PG_ZERO], by[PG_FILE],
+-             pts, slot_cursor, slot_free_n, p->mmap_cursor);
++             pts, slot_cursor, slot_free_n, p->mmap_cursor,
++             promo_ok, promo_try, promo_fail[0], promo_fail[1], promo_fail[2], promo_fail[3], promo_fail[4], promo_fail[5], promo_absorb);
+ }
+ static int alloc_object_evict(struct proc *p, word type, word size_bits, word *slot)
+ {
+@@ -2145,7 +2326,7 @@
+                     large_win_unmap(slot);
+                     if (rerr) { delete_cap(slot); LOG("[disp] filemap large pread FAILED pid=%d id=%u off=%lx err=%d\n", p->pid, pid_[0], pfoff[0], rerr); return -5; }
+                     if (add_page(p, chunk, slot, PG_FILE)) { delete_cap(slot); return -12; }
+-                    { struct pageent *na = find_page(p, chunk); if (na) p->page_age[na - p->pages] = (uint16_t)(evict_clock++ & 0x7fff); }
++                    { struct pageent *na = find_page(p, chunk); if (na) touch_page(p, (int)(na - p->pages)); }
+                     struct pageent *pe = find_page(p, chunk); if (pe) pe->span = 512;
+                     er = page_map_guest_span(p, chunk, slot, 512);
+                     if (!er) {
+@@ -2172,7 +2353,7 @@
+     win_end(p, va, slot, _was);
+     if (r < 0) { delete_cap(slot); LOG("[disp] filemap pread FAILED pid=%d id=%u off=%lx err=%d\n", p->pid, fm->ff_id, foff, r); return -5; }
+     if (add_page(p, va, slot, PG_FILE)) { delete_cap(slot); return -12; }
+-    { struct pageent *na = find_page(p, va); if (na) p->page_age[na - p->pages] = (uint16_t)(evict_clock++ & 0x7fff); }
++    { struct pageent *na = find_page(p, va); if (na) touch_page(p, (int)(na - p->pages)); }
+     er = page_map_guest(p, va, slot);
+     if (er) { LOG("[disp] filemap map guest err=%d va=%lx\n", er, va); return -12; }
+     return 0;
+@@ -2194,6 +2375,24 @@
+     return hit;
+ }
+ 
++/* Pick a free VA for a non-fixed mmap: bump cursor, skipping any range that
++ * already has pages or filemaps. A LargePage spans its whole 2 MiB chunk, so
++ * this also stops new mappings from landing inside one and forcing a demote
++ * (ff-assert path: PT_Map -> DeleteFirst -> 512-page demote). */
++uint64_t vm_mmap_pick(struct proc *p, uint64_t plen)
++{
++    uint64_t use = p->mmap_cursor;
++    if (use & 4095) use = (use + 4095) & PAGE_MASK;
++    for (int guard = 0; guard < 4096; guard++) {
++        uint64_t hit = range_overlap_end(p, use, use + plen);
++        if (!hit) break;
++        use = (hit + 4095) & PAGE_MASK;
++    }
++    if (use + plen > MMAP_REGION_HIGH || use + plen < use) return 0;
++    p->mmap_cursor = use + plen;
++    return use;
++}
++
+ /* Register a file-backed mmap. fixed!=0 honours addr and first tears the
+  * range down; otherwise the bump cursor is used. */
+ int vm_mmap_file(struct proc *p, uint64_t addr, uint64_t plen, uint32_t flags,
+@@ -2206,20 +2405,8 @@
+         use = addr;
+         vm_munmap_range(p, use, use + plen);
+     } else {
+-        use = p->mmap_cursor;
+-        if (use & 4095) use = (use + 4095) & PAGE_MASK;
+-        /* ff-page: Linux semantics -- a non-fixed mmap never overlaps an
+-         * existing mapping. The plain bump cursor used to, e.g. after a
+-         * partial munmap demoted a 2 MiB page into a range the cursor had
+-         * already passed; the stale pages then shadowed the new filemap
+-         * (libnspr4 read vn_version=0). Skip to the end of any overlap. */
+-        for (;;) {
+-            uint64_t hit = range_overlap_end(p, use, use + plen);
+-            if (!hit) break;
+-            use = (hit + 4095) & PAGE_MASK;
+-        }
+-        if (use + plen > MMAP_REGION_HIGH || use + plen < use) return -12;
+-        p->mmap_cursor = use + plen;
++        use = vm_mmap_pick(p, plen);
++        if (!use) return -12;
+     }
+     if (use >= 0x41400000 && use < 0x41600000)
+         plat_log("[dbg-mmap] fixed=%d addr=%lx plen=%lx off=%lx use=%lx\n", fixed, addr, plen, off, use);
+@@ -2288,7 +2475,7 @@
+         memcpy((void *)(uintptr_t)WINDOW_VA, src, 4096);
+         win_end(p, va, ns, _was);
+         add_page(p, va, ns, fm ? PG_FILE : PG_ZERO);
+-        { struct pageent *na = find_page(p, va); if (!na) plat_log("[dbg-demote] add_page FAIL va=%lx npages=%d\n", va, p->npages); else p->page_age[na - p->pages] = (uint16_t)(evict_clock++ & 0x7fff); }
++        { struct pageent *na = find_page(p, va); if (!na) plat_log("[dbg-demote] add_page FAIL va=%lx npages=%d\n", va, p->npages); else touch_page(p, (int)(na - p->pages)); }
+         if (page_map_guest(p, va, ns)) break;
+         kept++;
+     }
+@@ -2339,7 +2526,7 @@
+      * merely unmapped, remap it (LargePage-aware) instead of allocating. */
+     {
+         struct pageent *ex = find_page(p, va);
+-        if (ex && ex->mapped) return 0;
++        if (ex && ex->mapped) { touch_page(p, (int)(ex - p->pages)); return 0; }
+         /* ff-plt: a swapped-out page must be restored from the swap arena
+          * BEFORE any filemap re-read.  vm_map_file_page -> add_page used to
+          * free the swap slot and overwrite the entry with fresh file bytes,
+@@ -2347,10 +2534,11 @@
+          * slot, reverting it to its un-biased PLT stub). */
+         if (ex && ex->kind == PG_SWAP) {
+             int sr = vm_map_page_at(p, va);
+-            if (sr == 0) return 0;
++            if (sr == 0) { struct pageent *nx = find_page(p, va); if (nx) touch_page(p, (int)(nx - p->pages)); return 0; }
+             plat_log("[disp] swap restore FAILED va=%lx err=%d; falling back to filemap (content may be lost)\n", va, sr);
+         }
+         if (ex && ex->frame_cap && ex->kind != PG_SWAP && ex->kind != PG_HOLE) {
++            touch_page(p, (int)(ex - p->pages));
+             if (ex->span > 1) return page_map_guest_span(p, ex->va, ex->frame_cap, ex->span);
+             return page_map_guest(p, ex->va, ex->frame_cap);
+         }
+diff -Naur ff-pk-a/src/syscall_core.c ff-pk-b/src/syscall_core.c
+--- a/src/syscall_core.c	2026-12-13 06:54:30.895207294 -0300
++++ b/src/syscall_core.c	2026-12-13 11:33:50.681794463 -0300
+@@ -219,9 +219,10 @@
+ 
+ struct dynnode dyn_nodes[MAX_DYN_NODES];
+ 
+-static unsigned char dyn_pool[1024 * 1024];
+-
++static unsigned char *dyn_pool;      /* ff-cnode: LargePage-backed arena, set at boot */
++static uint64_t dyn_pool_size;
+ static uint64_t dyn_pool_used;
++void core_set_dyn_pool(unsigned char *p, uint64_t n) { dyn_pool = p; dyn_pool_size = n; dyn_pool_used = 0; }
+ 
+ static uint64_t next_ino = 100000;
+ 
+@@ -293,6 +294,8 @@
+ 
+     nd->ff_id = ff_id;            /* 0 for synthesized dirs */
+ 
++    nd->clen = 0;                 /* ff-cnode: FF-FS files are never embedded */
++
+     ff_ramnode_count++;
+ 
+ }
+@@ -377,7 +380,26 @@
+ 
+ static uint64_t node_len_of(const struct ramnode *n, struct dynnode *d) { return d ? d->len : (n ? n->len : 0); }
+ 
+-static const unsigned char *node_data_of(const struct ramnode *n, struct dynnode *d) { return d ? d->data : (n ? n->data : 0); }
++static const unsigned char *node_data_of(const struct ramnode *n, struct dynnode *d) { return d ? d->data : core_node_data(n); }
++/* ff-cnode: expand a deflate-compressed embedded ramfs file on first use.
++ * The expansion arena is LargePage-backed, so the whole rootfs costs a few
++ * caps instead of one per 4 KiB of image data. */
++#define RAMFS_CACHE_MAX 128
++static const unsigned char *ramfs_exp_cache[RAMFS_CACHE_MAX];
++const unsigned char *core_node_data(const struct ramnode *n)
++{
++    if (!n) return 0;
++    if (!n->clen) return n->data;
++    int idx = (int)(n - ramfs_nodes);
++    if (idx < 0 || idx >= (int)ramfs_nodes_count || idx >= RAMFS_CACHE_MAX) return 0;
++    if (ramfs_exp_cache[idx]) return ramfs_exp_cache[idx];
++    unsigned char *dst = plat_ramfs_alloc(n->len);
++    if (!dst) { plat_log("[ramfs] no expansion arena for %s len=%u\n", n->path, n->len); return 0; }
++    long long r = ff_inflate(n->data, n->clen, dst, n->len);
++    if (r != (long long)n->len) { plat_log("[ramfs] inflate FAILED %s len=%u got=%lld\n", n->path, n->len, r); return 0; }
++    ramfs_exp_cache[idx] = dst;
++    return dst;
++}
+ 
+ static void parent_path(const char *path_nolead, char *out, uint64_t outsz)
+ 
+@@ -701,7 +723,7 @@
+ 
+     while (ncap < need) ncap *= 2;
+ 
+-    if (dyn_pool_used + ncap > sizeof(dyn_pool)) return -ERR_NOSPC;
++    if (!dyn_pool || dyn_pool_used + ncap > dyn_pool_size) return -ERR_NOSPC;
+ 
+     unsigned char *nb = dyn_pool + dyn_pool_used;
+ 
+@@ -2256,11 +2278,9 @@
+ 
+         } else {
+ 
+-            use = p->mmap_cursor;
+-
+-            if (use + plen > MMAP_REGION_HIGH) return -ERR_NOMEM;
++            use = vm_mmap_pick(p, plen);
+ 
+-            p->mmap_cursor += plen;
++            if (!use) return -ERR_NOMEM;
+ 
+         }
+ 
+diff -Naur ff-pk-a/src/syscall_core.h ff-pk-b/src/syscall_core.h
+--- a/src/syscall_core.h	2026-12-13 06:40:38.935467266 -0300
++++ b/src/syscall_core.h	2026-12-13 11:34:05.569705021 -0300
+@@ -54,6 +54,7 @@
+     uint32_t mode;             /* permission bits only */
+     uint64_t ino;
+     uint32_t ff_id;            /* 0 = not FF-FS; else FF entry index + 1 */
++    uint32_t clen;             /* ff-cnode: 0 = data raw; else deflate length */
+ };
+ 
+ #define MAX_DYN_NODES 96
+@@ -240,9 +241,17 @@
+ int  gmem_write(struct proc *p, uint64_t addr, const void *buf, uint64_t len);
+ uint64_t gmem_read_str(struct proc *p, uint64_t addr, char *buf, uint64_t maxlen); /* len or (uint64_t)-1 */
+ int  vm_map_zero_page(struct proc *p, uint64_t va_page);
++/* ff-cnode: deflate-compressed ramfs files expand lazily into LargePage-
++ * backed arena memory; core_node_data() returns the usable pointer. */
++const unsigned char *core_node_data(const struct ramnode *n);
++void core_set_dyn_pool(unsigned char *p, uint64_t n);
++unsigned char *plat_ramfs_alloc(uint64_t len);
++long long ff_inflate(const unsigned char *in, unsigned long long inlen,
++                     unsigned char *out, unsigned long long outcap);
+ int  vm_map_page_at(struct proc *p, uint64_t va_page);              /* alloc zero frame, map */
+ int  vm_mmap_file(struct proc *p, uint64_t addr, uint64_t plen, uint32_t flags,
+                   uint32_t ff_id, uint64_t off, uint64_t *out);
++uint64_t vm_mmap_pick(struct proc *p, uint64_t plen); /* free VA from the bump cursor */
+ /* ff-page: MAP_SHARED mapping of a memfd//dev/shm dyn file. All mappings of
+  * the same file page share one master frame (page cache), so writes are
+  * visible to every consumer (Firefox IPC shared memory). */

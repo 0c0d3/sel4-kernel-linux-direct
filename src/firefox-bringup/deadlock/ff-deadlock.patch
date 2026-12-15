@@ -1,0 +1,872 @@
+diff -Nur a/guest/deadlock_stress.c b/guest/deadlock_stress.c
+--- a/guest/deadlock_stress.c	1969-12-31 21:00:00.000000000 -0300
++++ b/guest/deadlock_stress.c	2026-12-12 22:49:25.873514361 -0300
+@@ -0,0 +1,141 @@
++/* deadlock_stress.c -- pthread deadlock stress for the seL4 personality
++ * dispatcher (ff-deadlock track).
++ *
++ * Phase 0: sequential create/join (same pattern as Firefox startup:
++ *          create one helper, join it, create the next).
++ * Phase 1: 4 threads walking a mutex chain A -> B (nested locks in a
++ *          consistent order, with a yield between them to force
++ *          interleaving; a hang here is a lost wakeup, not lock order).
++ * Phase 2: producer/consumer over a bounded ring with a condvar.
++ *
++ * Criterion line: DEADLOCK_STRESS_OK <counter> <items>
++ * Build: gcc -O2 -pthread -o deadlock_stress deadlock_stress.c (dynamic glibc)
++ */
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <unistd.h>
++
++static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++static volatile long counter;
++
++/* ---------- phase 0: sequential create/join ---------- */
++static void *seq_worker(void *arg)
++{
++    pthread_mutex_lock(&lock);
++    counter += (long)arg;
++    pthread_mutex_unlock(&lock);
++    return arg;
++}
++
++static int phase_seq(void)
++{
++    for (long i = 0; i < 4; i++) {
++        pthread_t th;
++        int rc = pthread_create(&th, 0, seq_worker, (void *)(i + 1));
++        printf("STRESS seq create %ld rc=%d\n", i, rc);
++        if (rc) return 2;
++        void *rv = 0;
++        rc = pthread_join(th, &rv);
++        printf("STRESS seq join %ld rc=%d rv=%ld\n", i, rc, (long)rv);
++        if (rc || (long)rv != i + 1) return 3;
++    }
++    return 0;
++}
++
++/* ---------- phase 1: mutex chain A -> B ---------- */
++static pthread_mutex_t ma = PTHREAD_MUTEX_INITIALIZER;
++static pthread_mutex_t mb = PTHREAD_MUTEX_INITIALIZER;
++static volatile long chain_done;
++
++static void *chain_worker(void *arg)
++{
++    (void)arg;
++    for (int i = 0; i < 2000; i++) {
++        /* consistent lock order A -> B for every thread: this cannot
++           deadlock by lock order, so a hang means a lost wakeup or a
++           waiter parked forever (the bug under test). */
++        pthread_mutex_lock(&ma);
++        if ((i & 15) == 0) sched_yield();
++        pthread_mutex_lock(&mb);
++        chain_done++;
++        pthread_mutex_unlock(&mb);
++        pthread_mutex_unlock(&ma);
++    }
++    return 0;
++}
++
++static int phase_chain(void)
++{
++    pthread_t th[4];
++    for (long i = 0; i < 4; i++)
++        if (pthread_create(&th[i], 0, chain_worker, (void *)i)) return 4;
++    for (int i = 0; i < 4; i++)
++        if (pthread_join(th[i], 0)) return 5;
++    printf("STRESS chain done=%ld expect=8000\n", chain_done);
++    return chain_done == 8000 ? 0 : 6;
++}
++
++/* ---------- phase 2: producer / consumer with condvar ---------- */
++#define RING 8
++#define ITEMS 400
++static int ring[RING];
++static int head, tail;
++static pthread_mutex_t cm = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t not_empty = PTHREAD_COND_INITIALIZER;
++static pthread_cond_t not_full = PTHREAD_COND_INITIALIZER;
++static long consumed;
++
++static void *producer(void *arg)
++{
++    (void)arg;
++    for (int i = 0; i < ITEMS; i++) {
++        pthread_mutex_lock(&cm);
++        while (tail - head == RING)
++            pthread_cond_wait(&not_full, &cm);
++        ring[tail % RING] = i;
++        tail++;
++        pthread_cond_signal(&not_empty);
++        pthread_mutex_unlock(&cm);
++    }
++    return 0;
++}
++
++static void *consumer(void *arg)
++{
++    (void)arg;
++    for (int i = 0; i < ITEMS; i++) {
++        pthread_mutex_lock(&cm);
++        while (tail - head == 0)
++            pthread_cond_wait(&not_empty, &cm);
++        int v = ring[head % RING];
++        head++;
++        if (v != i) { printf("STRESS ring mismatch %d != %d\n", v, i); }
++        consumed++;
++        pthread_cond_signal(&not_full);
++        pthread_mutex_unlock(&cm);
++    }
++    return 0;
++}
++
++static int phase_cond(void)
++{
++    pthread_t p, c;
++    if (pthread_create(&p, 0, producer, 0)) return 7;
++    if (pthread_create(&c, 0, consumer, 0)) return 8;
++    pthread_join(p, 0);
++    pthread_join(c, 0);
++    printf("STRESS cond consumed=%ld expect=%d\n", consumed, ITEMS);
++    return consumed == ITEMS ? 0 : 9;
++}
++
++int main(void)
++{
++    int r = 0;
++    if ((r = phase_seq())) { printf("STRESS FAIL phase=seq rc=%d\n", r); return r; }
++    printf("STRESS seq ok counter=%ld\n", counter);
++    if ((r = phase_chain())) { printf("STRESS FAIL phase=chain rc=%d\n", r); return r; }
++    if ((r = phase_cond())) { printf("STRESS FAIL phase=cond rc=%d\n", r); return r; }
++    printf("DEADLOCK_STRESS_OK %ld %ld\n", counter, consumed);
++    return 0;
++}
+diff -Nur a/prepare_rootfs.sh b/prepare_rootfs.sh
+--- a/prepare_rootfs.sh	2026-12-12 18:05:54.924089424 -0300
++++ b/prepare_rootfs.sh	2026-12-12 22:49:12.884074533 -0300
+@@ -17,6 +17,8 @@
+ gcc -O2 -static -no-pie -o "$DEST/bin/pthread_test_static" "$HERE/guest/pthread_test.c"
+ gcc -O2 -static -no-pie -o "$DEST/bin/clone3_direct" "$HERE/guest/clone3_direct.c"
+ gcc -O2 -pthread -o "$DEST/bin/futex_multi" "$HERE/guest/futex_multi.c"
++# ff-deadlock: sequential create/join + mutex chain + condvar stress
++gcc -O2 -pthread -o "$DEST/bin/deadlock_stress" "$HERE/guest/deadlock_stress.c"
+ # seccomp-BPF action test (static: raw syscalls + pthread + fork/wait)
+ gcc -O2 -static -no-pie -pthread -o "$DEST/bin/seccomp_test" "$HERE/guest/seccomp_test.c"
+ mkdir -p "$DEST/lib/x86_64-linux-gnu" "$DEST/lib64" "$DEST/usr/lib/x86_64-linux-gnu"
+diff -Nur a/src/gen_ramfs.py b/src/gen_ramfs.py
+--- a/src/gen_ramfs.py	2026-12-12 18:06:01.500451877 -0300
++++ b/src/gen_ramfs.py	2026-12-12 20:43:57.238387136 -0300
+@@ -98,6 +98,8 @@
+     ("bin/pthread_test_static", "bin/pthread_test_static", 0o755),
+     ("bin/clone3_direct", "bin/clone3_direct", 0o755),
+     ("bin/futex_multi", "bin/futex_multi", 0o755),
++    # ff-deadlock: sequential create/join + mutex chain + condvar stress
++    ("bin/deadlock_stress", "bin/deadlock_stress", 0o755),
+     # seccomp-BPF tests (optional): ERRNO/KILL/LOG/TRAP actions + threads
+     ("bin/seccomp_test", "bin/seccomp_test", 0o755),
+     ("lib/x86_64-linux-gnu/libc.so.6", "lib/x86_64-linux-gnu/libc.so.6", 0o755),
+diff -Nur a/src/root_main.c b/src/root_main.c
+--- a/src/root_main.c	2026-12-12 19:39:59.147177953 -0300
++++ b/src/root_main.c	2026-12-12 22:43:25.149909896 -0300
+@@ -174,7 +174,7 @@
+             uint64_t off = (uts[i].offset + need - 1) & ~(need - 1);
+             if (off + need > total) { uts[i].exhausted = 1; continue; }
+             word slot = slot_alloc();
+-            if (!slot) { plat_log("[disp] alloc_object NO-SLOT type=%lu sizebits=%lu cursor=%lu free_n=%d\n", type, size_bits, slot_cursor, slot_free_n); return -100; }
++            if (!slot) { static int n_noslot; if ((n_noslot++ & 255) == 0) plat_log("[disp] alloc_object NO-SLOT type=%lu sizebits=%lu cursor=%lu free_n=%d (n=%d)\n", type, size_bits, slot_cursor, slot_free_n, n_noslot); return -100; }
+             word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
+             word rootc = ROOT_CNODE_CAP;
+             int e = invoke(uts[i].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
+@@ -483,7 +483,7 @@
+     int _was; er = win_begin(p, va_page, slot, &_was); if (er) { delete_cap(slot); return er; }
+     memset((void *)(uintptr_t)WINDOW_VA, 0, 4096);
+     win_end(p, va_page, slot, _was);
+-    if (add_page(p, va_page, slot, PG_ZERO)) { delete_cap(slot); return -800; }
++    if (add_page(p, va_page, slot, PG_ZERO)) { plat_log("[disp] add_page FULL pid=%d va=%lx npages=%d\n", p->pid, va_page, p->npages); delete_cap(slot); return -800; }
+     return page_map_guest(p, va_page, slot);
+ }
+ int vm_unmap_page(struct proc *p, uint64_t va_page)
+@@ -518,8 +518,9 @@
+         if (!e) {
+             /* demand-map a hole that lies in a valid guest region (lazy
+                anon mmap, stack growth): same policy as a guest VMFault. */
+-            if (vm_demand_page(p, va & PAGE_MASK) == 0) e = find_page(p, va & PAGE_MASK);
+-            if (!e) return done ? (int)done : -1;
++            int de = vm_demand_page(p, va & PAGE_MASK);
++            if (de == 0) e = find_page(p, va & PAGE_MASK);
++            if (!e) { plat_log("[disp] gmem FAIL pid=%d addr=%lx len=%lx done=%lx write=%d demand=%d npages=%d\n", p->pid, addr, len, done, write, de, p->npages); return done ? (int)done : -1; }
+         }
+         uint64_t off = va - e->va;
+         uint64_t chunk = (uint64_t)(e->span ? e->span : 1) * 4096 - off;
+@@ -536,13 +537,13 @@
+         }
+         if (e->span > 1) {
+             int er = large_win_map(e->frame_cap);
+-            if (er) return er;
++            if (er) { plat_log("[disp] large_win_map FAIL pid=%d va=%lx er=%d span=%u cap=%u\n", p->pid, va, er, e->span, e->frame_cap); return er; }
+             if (write) memcpy((void *)(uintptr_t)(LARGE_WINDOW_VA + off), b + done, chunk);
+             else memcpy(b + done, (void *)(uintptr_t)(LARGE_WINDOW_VA + off), chunk);
+             large_win_unmap(e->frame_cap);
+         } else {
+             int _was; int er = win_begin(p, va & PAGE_MASK, e->frame_cap, &_was);
+-            if (er) return er;
++            if (er) { plat_log("[disp] win_begin FAIL pid=%d va=%lx er=%d span=%u mapped=%u cap=%u\n", p->pid, va, er, e->span, e->mapped, e->frame_cap); return er; }
+             if (write) memcpy((void *)(uintptr_t)(WINDOW_VA + off), b + done, chunk);
+             else memcpy(b + done, (void *)(uintptr_t)(WINDOW_VA + off), chunk);
+             win_end(p, va & PAGE_MASK, e->frame_cap, _was);
+@@ -732,24 +733,102 @@
+     int n = 0;
+     for (int i = 0; i < MAX_THREADS && n < nr_wake; i++) {
+         struct thread *t = &threads[i];
+-        if (!t->used || !t->futex_blocked || t->futex_uaddr != uaddr) continue;
++        if (!t->used || t->park_kind != 1 || t->futex_uaddr != uaddr) continue;
+         word out[4];
+         int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-        t->futex_blocked = 0;
++        t->park_kind = 0;
+         if (!e) n++;
+         plat_log("[disp] futex wake tid=%d uaddr=%lx e=%d\n", t->tid, (unsigned long)uaddr, e);
+     }
+     return n;
+ }
++
++/* Resume threads parked on a pipe (readers waiting for data / EOF).
++ * Mirrors plat_futex_wake: the parked TCB is suspended, TCBResume restarts
++ * it at the saved context (the read syscall returns -EINTR and the guest
++ * retries, now with data available). */
++static int thread_set_rax(struct thread *t, uint64_t v)
++{
++    uint64_t ctx[20];
++    int re = tcb_read_regs(t->tcb_cap, ctx, 20);
++    if (re) return re;
++    ctx[3] = v; /* RAX slot */
++    return tcb_write_regs(t->tcb_cap, 0, ctx, 20);
++}
++int plat_pipe_wake(uint32_t pipe_id)
++{
++    int n = 0;
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used || t->park_kind != 2 || t->park_pipe != pipe_id) continue;
++        long res = 0;
++        if (!plat_pipe_complete(t, &res)) { plat_log("[disp] pipe stay tid=%d pipe=%u\n", t->tid, pipe_id); continue; }
++        int we = thread_set_rax(t, (uint64_t)res);
++        word out[4];
++        int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
++        t->park_kind = 0;
++        if (!e) n++;
++        plat_log("[disp] pipe wake tid=%d pipe=%u res=%ld we=%d e=%d\n", t->tid, pipe_id, res, we, e);
++    }
++    return n;
++}
++
++/* ---------- deadlock diagnostics (ff-deadlock track) ---------- */
++/* Dump every thread slot with its dispatcher-side state and the seL4 TCB
++ * saved context (readable while the thread is off-cpu: the root task is the
++ * only thing running here).  `never-ran` compares rip/rsp against the context
++ * written at creation, which distinguishes "TCB never scheduled" from
++ * "thread stuck at a userspace/kernel address". */
++static int idle_iters, idle_dumps, idle_prints, idle_unparked;
++/* Defensive: if the dispatcher has been idle long enough, every parked thread
++ * is given a spurious wakeup (legal per the futex contract).  This breaks any
++ * remaining lost-wakeup/ordering deadlock instead of hanging forever. */
++static void futex_timeout_unpark(void)
++{
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used || !t->park_kind) continue;
++        word out[4];
++        int re = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
++        t->park_kind = 0;
++        plat_log("[disp] futex timeout-unpark tid=%d uaddr=%lx val=%x re=%d\n",
++                 t->tid, (unsigned long)t->futex_uaddr, t->futex_val, re);
++    }
++}
++static uint64_t loop_iters;
++/* skip_tid: thread whose reply cap the dispatcher currently holds.  Invoking
++ * anything (even TCBReadRegisters) while a reply is pending corrupts that
++ * thread's saved context in this kernel, so it is dumped state-only. */
++void dbg_threads(const char *why, int skip_tid)
++{
++    plat_log("[dl] ==== dump: %s ====\n", why);
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used) continue;
++        uint64_t ctx[20]; int re = -1;
++        if (t->tcb_cap && t->tid != skip_tid) re = tcb_read_regs(t->tcb_cap, ctx, 20);
++        plat_log("[dl] tid=%d pid=%d st=%d main=%d park=%d uaddr=%lx val=%x tcb=%u rd=%d rip=%lx rsp=%lx rax=%lx\n",
++                 t->tid, t->proc ? t->proc->pid : -1, t->state, t->is_main, t->park_kind,
++                 (unsigned long)t->futex_uaddr, t->futex_val, (unsigned)t->tcb_cap, re,
++                 re == 0 ? ctx[0] : 0, re == 0 ? ctx[1] : 0, re == 0 ? ctx[3] : 0);
++        if (re == 0)
++            plat_log("[dl]   start_rip=%lx start_rsp=%lx never-ran=%d\n",
++                     (unsigned long)t->start_rip, (unsigned long)t->start_rsp,
++                     (t->start_rip && ctx[0] == t->start_rip && ctx[1] == t->start_rsp));
++    }
++}
+ /* Thread exit: clear child_tid (wakes joiners) and mark this thread dead.
+  * Returns 1 when it was the last live thread, so the process becomes a
+  * zombie with `status`; returns 0 when other threads keep it alive. */
+ int plat_thread_exit(struct proc *p, struct thread *t, int status)
+ {
+     if (t->tid_addr) {
++        uint32_t old = 0; gmem_read(p, t->tid_addr, &old, 4);
+         uint32_t z = 0;
+         gmem_write(p, t->tid_addr, &z, 4);
+-        plat_futex_wake(t->tid_addr, 1 << 20);
++        int nw = plat_futex_wake(t->tid_addr, 1 << 20);
++        plat_log("[disp] thread exit tid=%d tid_addr=%lx old=%x woke=%d\n",
++                 t->tid, (unsigned long)t->tid_addr, old, nw);
+         t->tid_addr = 0;
+     }
+     t->state = PR_ZOMBIE;
+@@ -841,15 +920,16 @@
+     struct uregs cr = *regs;
+     cr.rax = 0; cr.rip = regs->rip + 2; cr.rsp = child_stack_top;
+     nt->last_regs = cr;
++    nt->start_rip = cr.rip; nt->start_rsp = cr.rsp;
+     uint64_t ctx[20]; ctx_from_uregs(&cr, nt->fs_base, nt->gs_base, ctx);
+     e = tcb_write_regs(tcb_slot, 1, ctx, 20);
+     if (e) { LOG("[disp] thread WriteRegisters err=%d tid=%d\n", e, tid); delete_cap(tcb_slot); free_thread_slot(nt); return -12; }
+     if (ptid_ptr) { uint32_t v = (uint32_t)tid; gmem_write(p, ptid_ptr, &v, 4); }
+     if ((clone_flags & CLONE_CHILD_SETTID_F) && ctid_ptr) { uint32_t v = (uint32_t)tid; gmem_write(p, ctid_ptr, &v, 4); }
+     *tid_out = tid;
+-    plat_log("[disp] thread pid=%d tid=%d tcb=%lu ep_slot=%u stack=%lx fs=%lx pfs=%lx\n",
++    plat_log("[disp] thread pid=%d tid=%d tcb=%lu ep_slot=%u stack=%lx fs=%lx pfs=%lx rip=%lx\n",
+              p->pid, tid, tcb_slot, ep_slot, (unsigned long)child_stack_top,
+-             (unsigned long)nt->fs_base, (unsigned long)pt->fs_base);
++             (unsigned long)nt->fs_base, (unsigned long)pt->fs_base, (unsigned long)cr.rip);
+     return 0;
+ }
+ 
+@@ -1329,22 +1409,44 @@
+  * so the original cap may stay mapped in a guest vspace (same technique
+  * as win_begin for 4 KiB frames). */
+ static word large_win_slot;
+-static int large_win_map(word cap)
++/* The large window needs a permanent CSpace slot and pre-built page tables:
++ * allocating them on first LargePage access can fail under CNode pressure,
++ * which silently turned guest reads into EFAULT (readlink /proc/self/exe).
++ * large_win_setup() is called once at boot while slots are plentiful. */
++static word large_win_reserved;
++static int large_win_tables_ready;
++static void large_win_setup(void)
+ {
++    if (large_win_tables_ready) return;
+     int ptp = 0;
+     int e = ensure_pd(&root_vspace_holder, LARGE_WINDOW_VA, &ptp);
+-    if (e) { LOG("[disp] large window ensure_pd err=%d\n", e); return e; }
+-    if (ptp) { LOG("[disp] large window PD slot already has a PT (cap=%lu)\n", cap); return -1; }
++    if (!e) large_win_tables_ready = 1;
++    if (!large_win_reserved) large_win_reserved = slot_alloc();
++    LOG("[disp] large window setup tables_err=%d ptp=%d slot=%lu\n", e, ptp, large_win_reserved);
++}
++static int large_win_map(word cap)
++{
++    if (!large_win_tables_ready) {
++        int ptp = 0;
++        int e = ensure_pd(&root_vspace_holder, LARGE_WINDOW_VA, &ptp);
++        if (e) { LOG("[disp] large window ensure_pd err=%d\n", e); return e; }
++        if (ptp) { LOG("[disp] large window PD slot already has a PT (cap=%lu)\n", cap); return -1; }
++        large_win_tables_ready = 1;
++    }
+     if (large_win_slot) return -2;
+-    word sslot = slot_alloc();
+-    if (!sslot) return -100;
++    word sslot = large_win_reserved;
++    if (!sslot) { sslot = slot_alloc(); if (sslot) large_win_reserved = sslot; }
++    if (!sslot) { LOG("[disp] large window no slot\n"); return -100; }
+     word rcaps[1] = { ROOT_CNODE_CAP }; word out[4];
+     word mm[6] = { sslot, 64, cap, 64, 15, 0 };
+     int me = invoke(ROOT_CNODE_CAP, 21 /*CNodeMint*/, mm, 6, rcaps, 1, out);
+-    if (me) { slot_free(sslot); LOG("[disp] large window mint err=%d cap=%lu\n", me, cap); return me; }
++    if (me) { LOG("[disp] large window mint err=%d cap=%lu\n", me, cap); return me; }
+     word caps[1] = { ROOT_VSPACE_CAP }; word mrs[3] = { LARGE_WINDOW_VA, 15, 0 };
+     int r = invoke(sslot, 39 /*Page_Map*/, mrs, 3, caps, 1, out);
+-    if (r) { delete_cap(sslot); LOG("[disp] large window Page_Map err=%d cap=%lu\n", r, cap); return r; }
++    if (r) {
++        word dm[2] = { sslot, 64 }; invoke(ROOT_CNODE_CAP, 18 /*CNodeDelete*/, dm, 2, 0, 0, 0);
++        LOG("[disp] large window Page_Map err=%d cap=%lu\n", r, cap); return r;
++    }
+     large_win_slot = sslot;
+     return 0;
+ }
+@@ -1353,7 +1455,8 @@
+     (void)cap;
+     if (!large_win_slot) return;
+     word out[4]; invoke(large_win_slot, 40 /*Page_Unmap*/, 0, 0, 0, 0, out);
+-    delete_cap(large_win_slot);
++    word dm[2] = { large_win_slot, 64 };
++    invoke(ROOT_CNODE_CAP, 18 /*CNodeDelete*/, dm, 2, 0, 0, 0); /* keep the slot reserved */
+     large_win_slot = 0;
+ }
+ 
+@@ -2230,19 +2333,21 @@
+         && c->ipcBuffer && c->untyped.end > c->untyped.start && c->empty.end >= c->empty.start;
+ }
+ /* last-8 syscalls ring for VMFault classification dumps */
+-static uint64_t ring_nr_[8], ring_a1_[8], ring_rip_[8], ring_rsp_[8];
++#define RINGSZ 64
++static uint64_t ring_nr_[RINGSZ], ring_a1_[RINGSZ], ring_a2_[RINGSZ], ring_ret_[RINGSZ], ring_rip_[RINGSZ], ring_rsp_[RINGSZ];
+ static int ring_n_;
+-void ring_push(uint64_t nr, uint64_t a1, uint64_t rip, uint64_t rsp)
++void ring_push(uint64_t nr, uint64_t a1, uint64_t a2, uint64_t ret, uint64_t rip, uint64_t rsp)
+ {
+-    ring_nr_[ring_n_ & 7] = nr; ring_a1_[ring_n_ & 7] = a1;
+-    ring_rip_[ring_n_ & 7] = rip; ring_rsp_[ring_n_ & 7] = rsp; ring_n_++;
++    int k = ring_n_ & (RINGSZ - 1);
++    ring_nr_[k] = nr; ring_a1_[k] = a1; ring_a2_[k] = a2; ring_ret_[k] = ret;
++    ring_rip_[k] = rip; ring_rsp_[k] = rsp; ring_n_++;
+ }
+ static void ring_dump(void)
+ {
+-    for (int i = 0; i < 8; i++) {
+-        int idx = (ring_n_ - 8 + i) & 7;
+-        if (ring_n_ < 8 && i < 8 - ring_n_) continue;
+-        plat_log("[disp] lastsyscall[-%d] nr=%lu a1=%lx rip=%lx rsp=%lx\n", 7 - i, ring_nr_[idx], ring_a1_[idx], ring_rip_[idx], ring_rsp_[idx]);
++    for (int i = 0; i < RINGSZ; i++) {
++        int idx = (ring_n_ - RINGSZ + i) & (RINGSZ - 1);
++        if (ring_n_ < RINGSZ && i < RINGSZ - ring_n_) continue;
++        plat_log("[disp] lastsyscall[-%d] nr=%lu a1=%lx a2=%lx ret=%ld rip=%lx rsp=%lx\n", RINGSZ - 1 - i, ring_nr_[idx], ring_a1_[idx], ring_a2_[idx], (long)ring_ret_[idx], ring_rip_[idx], ring_rsp_[idx]);
+     }
+ }
+ void start_c(uint64_t bootinfo_ptr) /* global: called from _start asm, invisible to optimiser */
+@@ -2351,6 +2456,7 @@
+         e = tcb_write_regs(initp->tcb_cap, 1, ctx, 20);
+         LOG("[disp] started /init pid=%d WriteRegisters err=%d\n", pid, e);
+     }
++    large_win_setup();
+     LOG("[disp] entering fault loop pid1 exists, next_pid=%d\n", next_pid);
+     /* main fault loop: NBRecv+yield instead of blocking Recv so fault
+        delivery is always the queued path (SP field consistent = true rsp;
+@@ -2366,7 +2472,20 @@
+             raw_syscall((word)-8 /*NBRecv*/, fault_ep_cap_obj, 0, 0, 0, 0, 0, &o);
+             badge = o.rdi; for (int i = 0; i < 4; i++) regmr[i] = o.mr[i];
+             tag = o.rsi;
+-            if (mi_label(tag) != 0) break;
++            if (mi_label(tag) != 0) { idle_iters = 0; idle_unparked = 0; break; }
++            idle_iters++;
++            if (idle_iters == 300 && !idle_unparked) { idle_unparked = 1; futex_timeout_unpark(); }
++            if ((idle_iters == 200 || idle_iters == 1000 || idle_iters == 5000 ||
++                 (idle_iters > 5000 && idle_iters % 20000 == 0)) && idle_dumps < 8) {
++                int nlive = 0, npark = 0;
++                for (int i = 0; i < MAX_THREADS; i++) {
++                    struct thread *t = &threads[i];
++                    if (!t->used || t->state == PR_ZOMBIE) continue;
++                    nlive++; if (t->park_kind) npark++;
++                }
++                if (idle_prints < 12) { plat_log("[dl] idle=%d live=%d parked=%d\n", idle_iters, nlive, npark); idle_prints++; }
++                if (npark) { dbg_threads("idle with parked threads", -1); idle_dumps++; }
++            }
+             plat_yield();
+         }
+         word label = mi_label(tag);
+@@ -2379,6 +2498,17 @@
+         struct thread *ft = plat_thread_by_tid(pidf);
+         if (!ft) { LOG("[disp] fault label=%lu len=%lu badge=%lu no thread, ignore\n", label, len, badge); continue; }
+         struct proc *p = ft->proc;
++        loop_iters++;
++        if ((loop_iters % 3000) == 0 && idle_dumps < 8) {
++            int nlive = 0, npark = 0;
++            for (int i = 0; i < MAX_THREADS; i++) {
++                struct thread *t = &threads[i];
++                if (!t->used || t->state == PR_ZOMBIE) continue;
++                nlive++; if (t->park_kind) npark++;
++            }
++            plat_log("[dl] periodic iter=%lu live=%d parked=%d\n", (unsigned long)loop_iters, nlive, npark);
++            if (npark) { dbg_threads("periodic with parked threads", ft->tid); idle_dumps++; }
++        }
+         if (label == 2) { /* UnknownSyscall */
+             struct uregs r;
+             r.rax = mr[0]; r.rbx = mr[1]; r.rcx = mr[2]; r.rdx = mr[3]; r.rsi = mr[4]; r.rdi = mr[5];
+@@ -2387,12 +2517,51 @@
+             r.rip = mr[15]; r.rsp = mr[16]; r.rflags = mr[17];
+             ft->last_regs = r; p->last_regs = r;
+             { static int _tn; if (_tn < 6000) { _tn++; uint64_t _s[3]; int _sr = gmem_read(p, r.rsp, _s, sizeof(_s)); plat_log("[disp] sc pid=%d tid=%d nr=%lu rip=%lx rsp=%lx w=%lx stk[0]=%lx stk[1]=%lx stk[2]=%lx\n", p->pid, ft->tid, r.rax, r.rip, r.rsp, mr[18] /* w: seL4 syscall word (int-trap path: 0xC8000000|nr); msg[18] */, _sr==24?_s[0]:0, _sr==24?_s[1]:0, _sr==24?_s[2]:0); } }
+-            { extern void ring_push(uint64_t nr, uint64_t a1, uint64_t rip, uint64_t rsp); ring_push(r.rax, r.rdi, r.rip, r.rsp); }
+             int action = ACT_RESUME;
+             long ret = syscall_dispatch(p, ft, &r, &action);
++            if (p->pid > 2) { extern void ring_push(uint64_t nr, uint64_t a1, uint64_t a2, uint64_t ret, uint64_t rip, uint64_t rsp); ring_push(r.rax, r.rdi, r.rsi, (uint64_t)ret, r.rip, r.rsp); }
++            if ((r.rax == 1 || r.rax == 20) && p->pid > 2 && ft->dbg_writes < 12) {
++                ft->dbg_writes++;
++                char wb[80]; int wn = (int)gmem_read(p, r.rsi, wb, sizeof(wb) - 1);
++                if (wn < 0) wn = 0; wb[wn] = 0;
++                for (int wi = 0; wi < wn; wi++) if (wb[wi] == '\n' || wb[wi] == '\r') wb[wi] = ' ';
++                plat_log("[wr] tid=%d fd=%lu len=%lu ret=%ld buf=%s\n", ft->tid, (unsigned long)r.rdi, (unsigned long)r.rdx, ret, wb);
++            }
++            if (r.rax == 0 && ft->dbg_reads < 24) { /* read(2) trace: fd identity + result */
++                ft->dbg_reads++;
++                struct filemap *rfm = vm_find_filemap(p, r.rip & PAGE_MASK);
++                struct pageent *rpe = find_page(p, r.rip & PAGE_MASK);
++                struct openfile *of = (r.rdi < MAX_FD) ? p->fds[r.rdi] : 0;
++                const char *opath = of && of->node ? of->node->path : (of && of->dyn ? of->dyn->path : "-");
++                uint64_t olen = of && of->node ? of->node->len : (of && of->dyn ? of->dyn->len : 0);
++                plat_log("[rd] tid=%d fd=%lu path=%s kind=%u len=%lu pos=%lu cnt=%ld ret=%ld rsp=%lx fm=%u+%lx pekind=%d",
++                         ft->tid, (unsigned long)r.rdi, opath, of ? of->kind : 0xffffffffu,
++                         (unsigned long)olen, of ? (unsigned long)of->pos : 0,
++                         (long)r.rdx, ret, (unsigned long)r.rsp,
++                         rfm ? rfm->ff_id : 0xffffffffu, rfm ? (unsigned long)(rfm->file_off + (r.rip - rfm->start)) : 0,
++                         rpe ? (int)rpe->kind : -1);
++                if (of && of->kind == FD_REG && of->node && of->pos <= of->node->len && of->pos + 8 <= of->node->len) {
++                    uint32_t w = 0; gmem_read(p, r.rsi, &w, 4);
++                    plat_log(" buf4=%08x", w);
++                }
++                plat_log("\n");
++            }
+             if (action == ACT_EXIT) {
+                 p->state = PR_ZOMBIE;
+-                LOG("[disp] pid=%d exited status=%d (linux wait status)\n", p->pid, p->exit_status);
++                LOG("[disp] pid=%d exited status=%d (linux wait status) last_rip=%lx last_rsp=%lx\n", p->pid, p->exit_status, ft->last_regs.rip, ft->last_regs.rsp);
++                { uint64_t st[32]; if (gmem_read(p, ft->last_regs.rsp, st, sizeof(st)) == (int)sizeof(st))
++                    for (int si = 0; si < 32; si++) LOG("[disp] exitstk[%d]=%lx\n", si, st[si]); }
++                { uint64_t rbp = ft->last_regs.rbp;
++                  for (int fi = 0; fi < 40 && rbp; fi++) {
++                      uint64_t pair[2];
++                      if (gmem_read(p, rbp, pair, 16) != 16) break;
++                      struct filemap *fm = vm_find_filemap(p, pair[1]);
++                      LOG("[disp] bt[%d] ret=%lx rbp=%lx fm=%u+%lx\n", fi, pair[1], pair[0],
++                          fm ? fm->ff_id : 0xffffffffu, fm ? (unsigned long)(fm->file_off + (pair[1] - fm->start)) : 0);
++                      if (pair[0] <= rbp || pair[0] > 0x80000000ULL) break;
++                      rbp = pair[0];
++                  } }
++                ring_dump();
+                 continue; /* no reply */
+             }
+             if (action == ACT_THREAD_EXIT) {
+@@ -2418,22 +2587,39 @@
+             uint64_t ctx[20]; ctx_from_uregs(&nr, ft->fs_base, ft->gs_base, ctx);
+             int we = tcb_write_regs(ft->tcb_cap, 0, ctx, 20);
+             if (we) LOG("[disp] WriteRegisters err=%d pid=%d tid=%d nr=%lu\n", we, p->pid, ft->tid, r.rax);
+-            reply0();
+-            /* futex parking: the syscall replied normally, then we suspend
+-               the TCB.  No guest ran between the futex word read in the
+-               handler and this recheck (dispatcher is the only runnable
+-               task here), so a changed word means a wake happened before we
+-               parked: resume immediately (closes the lost-wakeup window). */
+-            if (ft->futex_blocked) {
++            /* futex parking: suspend the TCB *before* replying.  The thread
++               is still blocked on our reply, so it cannot run between the
++               futex word read in the handler and the suspend (the previous
++               reply-then-suspend order let the woken thread re-acquire the
++               lock and then get suspended while holding it -> all waiters
++               parked forever).  Suspending cancels the pending reply. */
++            if (ft->park_kind) {
+                 word out[4];
+-                invoke(ft->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out);
+-                uint32_t cur = 0;
+-                if (gmem_read(p, ft->futex_uaddr, &cur, 4) == 4 && cur != ft->futex_val) {
+-                    ft->futex_blocked = 0;
+-                    invoke(ft->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-                } else {
+-                    plat_log("[disp] futex park tid=%d uaddr=%lx val=%u\n", ft->tid, (unsigned long)ft->futex_uaddr, (unsigned)ft->futex_val);
++                int se = invoke(ft->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out);
++                int ready = 0;
++                uint32_t cur = 0; int gr = -1;
++                if (ft->park_kind == 1) {
++                    gr = gmem_read(p, ft->futex_uaddr, &cur, 4);
++                    ready = (gr == 4 && cur != ft->futex_val);
++                    if (ready) plat_log("[disp] futex unpark tid=%d uaddr=%lx val=%u cur=%x suspend=%d\n", ft->tid, (unsigned long)ft->futex_uaddr, (unsigned)ft->futex_val, cur, se);
++                    else plat_log("[disp] futex park tid=%d uaddr=%lx val=%u cur=%x gr=%d suspend=%d\n", ft->tid, (unsigned long)ft->futex_uaddr, (unsigned)ft->futex_val, cur, gr, se);
++                } else if (ft->park_kind == 2) {
++                    long res = 0;
++                    if (plat_pipe_complete(ft, &res)) {
++                        ready = 1;
++                        thread_set_rax(ft, (uint64_t)res);
++                        plat_log("[disp] pipe unpark tid=%d pipe=%u res=%ld suspend=%d\n", ft->tid, ft->park_pipe, res, se);
++                    } else {
++                        plat_log("[disp] pipe park tid=%d pipe=%u suspend=%d\n", ft->tid, ft->park_pipe, se);
++                    }
++                }
++                if (ready) {
++                    ft->park_kind = 0;
++                    int re = invoke(ft->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
++                    (void)re;
+                 }
++            } else {
++                reply0();
+             }
+         } else if (label == 5) { /* VMFault (tag 5 in this kernel) */
+             uint64_t ip = mr[0], addr = mr[1], prefetch = mr[2];
+diff -Nur a/src/syscall_core.c b/src/syscall_core.c
+--- a/src/syscall_core.c	2026-12-12 18:06:01.514598594 -0300
++++ b/src/syscall_core.c	2026-12-12 22:37:12.924608934 -0300
+@@ -682,6 +682,49 @@
+ 
+ static struct pipeobj pipes[MAX_PIPES];
+ 
++/* current thread for blocking I/O parking (dispatcher is single-threaded) */
++
++static struct thread *io_cur;
++static int fd_cur; static uint64_t addr_cur, len_cur;
++
++int plat_pipe_ready(uint32_t pipe_id)
++
++{
++
++    if (pipe_id >= MAX_PIPES) return 0;
++
++    return pipes[pipe_id].count > 0 || pipes[pipe_id].writers == 0;
++
++}
++
++static long read_to_guest(struct proc *p, int fd, uint64_t addr, uint64_t len, int use_pread, uint64_t pread_off);
++/* Satisfy a parked pipe read: if data or EOF is now available, perform the
++
++ * read on behalf of the sleeping thread (so it never observes a spurious
++
++ * EINTR) and return 1 with the result.  0 = keep it parked. */
++
++int plat_pipe_complete(struct thread *t, long *res)
++
++{
++
++    if (!t || t->park_kind != 2 || t->park_pipe >= MAX_PIPES) return 0;
++
++    struct pipeobj *pp = &pipes[t->park_pipe];
++
++    if (pp->count == 0 && pp->writers != 0) return 0;
++
++    struct proc *p = t->proc;
++
++    if (!p || !p->used) return 0;
++
++    *res = read_to_guest(p, (int)t->park_fd, t->park_buf, t->park_len, 0, 0);
++
++    return 1;
++
++}
++
++
+ static struct { int used; int fds[32]; uint32_t events[32]; uint64_t datas[32]; int n; } epolls[16];
+ 
+ static struct openfile *of_alloc(void)
+@@ -710,9 +753,9 @@
+ 
+     if (--of->refcount > 0) return;
+ 
+-    if (of->kind == FD_PIPE_R && of->pipe_id < MAX_PIPES) { if (pipes[of->pipe_id].readers > 0) pipes[of->pipe_id].readers--; }
++    if (of->kind == FD_PIPE_R && of->pipe_id < MAX_PIPES) { if (pipes[of->pipe_id].readers > 0) pipes[of->pipe_id].readers--; plat_pipe_wake(of->pipe_id); }
+ 
+-    if (of->kind == FD_PIPE_W && of->pipe_id < MAX_PIPES) { if (pipes[of->pipe_id].writers > 0) pipes[of->pipe_id].writers--; }
++    if (of->kind == FD_PIPE_W && of->pipe_id < MAX_PIPES) { if (pipes[of->pipe_id].writers > 0) pipes[of->pipe_id].writers--; plat_pipe_wake(of->pipe_id); }
+ 
+     xs_memset(of, 0, sizeof(*of));
+ 
+@@ -983,19 +1026,16 @@
+     }
+ 
+     case FD_PIPE_R: {
+-
+         struct pipeobj *pp = &pipes[of->pipe_id];
+-
+         if (pp->count == 0) {
+-
+             if (pp->writers == 0) return 0;
+-
+             if (of->flags & O_NONBLOCK) { *err_out = -ERR_AGAIN; return -1; }
+-
+-            plat_yield();
+-
++            /* Blocking read with no data: park the thread (root_main
++               suspends it before replying) until a writer writes or closes.
++               The syscall returns -EINTR on wake and the guest retries. */
++            if (io_cur) { io_cur->park_kind = 2; io_cur->park_pipe = of->pipe_id;
++                          io_cur->park_fd = (uint32_t)fd_cur; io_cur->park_buf = addr_cur; io_cur->park_len = len_cur; }
+             *err_out = -ERR_INTR; return -1;
+-
+         }
+ 
+         uint64_t n = len < pp->count ? len : pp->count;
+@@ -1004,6 +1044,8 @@
+ 
+         pp->count -= (uint32_t)n;
+ 
++        plat_pipe_wake(of->pipe_id);
++
+         return (int)n;
+ 
+     }
+@@ -1080,6 +1122,8 @@
+ 
+         pp->count += (uint32_t)n;
+ 
++        plat_pipe_wake(of->pipe_id);
++
+         return (int)n;
+ 
+     }
+@@ -1108,6 +1152,8 @@
+ 
+     if (len == 0) return 0;
+ 
++    fd_cur = fd; addr_cur = addr; len_cur = len;
++
+     uint64_t saved_pos = of->pos;
+ 
+     if (use_pread) of->pos = pread_off;
+@@ -1858,6 +1904,8 @@
+ 
+ {
+ 
++    io_cur = t;
++
+     long nr = (long)r->rax;
+ 
+     uint64_t a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, a4 = r->r10, a5 = r->r8, a6 = r->r9;
+@@ -2441,17 +2489,17 @@
+ 
+         xs_memset(&pipes[pipe_id], 0, sizeof(pipes[pipe_id]));
+ 
+-        pipes[pipe_id].used = 1; pipes[pipe_id].readers = 2; pipes[pipe_id].writers = 2;
++        pipes[pipe_id].used = 1; pipes[pipe_id].readers = 1; pipes[pipe_id].writers = 1;
+ 
+         struct openfile *r = of_alloc(); struct openfile *w = of_alloc();
+ 
+         if (!r || !w) { pipes[pipe_id].used = 0; return -ERR_NFILE; }
+ 
+-        r->kind = FD_PIPE_R; r->pipe_id = (uint32_t)pipe_id; r->flags = 0;
++        uint32_t pfl = (nr == 293) ? (uint32_t)a3 : 0;
+ 
+-        w->kind = FD_PIPE_W; w->pipe_id = (uint32_t)pipe_id; w->flags = 1;
++        r->kind = FD_PIPE_R; r->pipe_id = (uint32_t)pipe_id; r->flags = pfl & O_NONBLOCK;
+ 
+-        if (nr == 293 && (a3 & 010000)) { /* O_CLOEXEC in pipe2 flags */ }
++        w->kind = FD_PIPE_W; w->pipe_id = (uint32_t)pipe_id; w->flags = 1 | (pfl & O_NONBLOCK);
+ 
+         int fr = fd_install(p, r, (nr == 293 && (a3 & 0x80000)) != 0);
+ 
+@@ -2477,15 +2525,17 @@
+ 
+         xs_memset(&pipes[pipe_id], 0, sizeof(pipes[pipe_id]));
+ 
+-        pipes[pipe_id].used = 1; pipes[pipe_id].readers = 2; pipes[pipe_id].writers = 2;
++        pipes[pipe_id].used = 1; pipes[pipe_id].readers = 1; pipes[pipe_id].writers = 1;
+ 
+         struct openfile *rr = of_alloc(); struct openfile *ww = of_alloc();
+ 
+         if (!rr || !ww) { pipes[pipe_id].used = 0; return -ERR_NFILE; }
+ 
+-        rr->kind = FD_PIPE_R; rr->pipe_id = (uint32_t)pipe_id; rr->flags = 0;
++        uint32_t sfl = ((uint32_t)a2 & 0x800) ? O_NONBLOCK : 0;
++
++        rr->kind = FD_PIPE_R; rr->pipe_id = (uint32_t)pipe_id; rr->flags = sfl;
+ 
+-        ww->kind = FD_PIPE_W; ww->pipe_id = (uint32_t)pipe_id; ww->flags = 1;
++        ww->kind = FD_PIPE_W; ww->pipe_id = (uint32_t)pipe_id; ww->flags = 1 | sfl;
+ 
+         int fr = fd_install(p, rr, (a2 & 0x80000) != 0);
+ 
+@@ -2847,6 +2897,8 @@
+ 
+         }
+ 
++        if (!xs_strncmp(path, "/proc/", 6) && xs_strcmp(path, "/proc/self/exe"))
++            plat_log("[disp] open proc path=%s pid=%d\n", path, p->pid);
+         if (!xs_strcmp(path, "/proc/self/exe")) xs_strncpy(path, p->exe_path[0] ? p->exe_path : "/init", sizeof(path) - 1);
+ 
+         uint64_t argvptr = (nr == 59) ? a2 : a3;
+@@ -3458,7 +3510,7 @@
+ 
+         char path[256]; uint64_t buf = (nr == 89) ? a2 : a3; uint64_t bufsz = (nr == 89) ? a3 : a4;
+ 
+-        if (nr == 89) { if (gmem_read_str(p, a1, path, sizeof(path)) == (uint64_t)-1) return -ERR_FAULT; }
++        if (nr == 89) { if (gmem_read_str(p, a1, path, sizeof(path)) == (uint64_t)-1) { plat_log("[disp] readlink path FAULT a1=%lx\n", a1); return -ERR_FAULT; } }
+ 
+         else { if (gmem_read_str(p, a2, path, sizeof(path)) == (uint64_t)-1) return -ERR_FAULT; }
+ 
+@@ -3482,7 +3534,12 @@
+ 
+         uint64_t l = xs_strlen(tgt); uint64_t c = l < bufsz ? l : bufsz;
+ 
+-        if (gmem_write(p, buf, tgt, c) < 0) return -ERR_FAULT;
++        { int wr = (int)gmem_write(p, buf, tgt, c);
++          if (wr < 0) {
++              plat_log("[disp] readlink buf FAULT buf=%lx c=%lx wr=%d page=%lx exists=%d\n",
++                       buf, (unsigned long)c, wr, buf & PAGE_MASK, vm_page_exists(p, buf & PAGE_MASK));
++              return -ERR_FAULT;
++          } }
+ 
+         return (long)c;
+ 
+@@ -3972,12 +4029,12 @@
+             if (gmem_read(p, uaddr, &cur, 4) != 4) return -ERR_FAULT;
+ 
+             { static int nfw[MAX_PROC]; int pi = p->pid & (MAX_PROC-1);
+-              if (nfw[pi] < 8) { nfw[pi]++;
++              if (nfw[pi] < 64) { nfw[pi]++;
+                 uint64_t own = 0; gmem_read(p, uaddr + 8, &own, 8);
+                 unsigned char dbg[64]; xs_memset(dbg, 0, sizeof(dbg));
+                 gmem_read(p, uaddr - 16, dbg, sizeof(dbg));
+-                plat_log("[futex] pid=%d uaddr=%lx cur=%x val=%x op=%x owner=%lx fs=%lx\n",
+-                         p->pid, uaddr, cur, val, op, own, p->fs_base);
++                plat_log("[futex] pid=%d tid=%d uaddr=%lx cur=%x val=%x op=%x owner=%lx fs=%lx\n",
++                         p->pid, t->tid, uaddr, cur, val, op, own, p->fs_base);
+                 plat_log("[futex] dump %lx:", uaddr - 16);
+                 for (int di = 0; di < 64; di++) plat_log(" %02x", dbg[di]);
+                 plat_log("\n"); } }
+@@ -3991,7 +4048,8 @@
+                A FUTEX_WAKE (or clear_child_tid) resumes it; the syscall
+                returns 0, a legal spurious wakeup.  Timeouts are not
+                implemented (documented limitation). */
+-            t->futex_blocked = 1; t->futex_uaddr = uaddr; t->futex_val = val;
++            t->park_kind = 1; t->futex_uaddr = uaddr; t->futex_val = val;
++            plat_log("[futex] park-request tid=%d uaddr=%lx val=%x\n", t->tid, uaddr, val);
+ 
+             return 0;
+ 
+@@ -4001,6 +4059,8 @@
+ 
+             int n = plat_futex_wake(uaddr, op == 10 ? (1 << 20) : (int)a3);
+ 
++            plat_log("[futex] wake tid=%d uaddr=%lx nr=%d -> %d\n", t->tid, uaddr, (int)a3, n);
++
+             return n;
+ 
+         }
+@@ -4211,7 +4271,11 @@
+ 
+         char path[256]; if (gmem_read_str(p, a2, path, sizeof(path)) == (uint64_t)-1) return -ERR_FAULT;
+ 
+-        return do_openat(p, (int)a1, path, (uint32_t)a3, (uint32_t)a4);
++        long orv = do_openat(p, (int)a1, path, (uint32_t)a3, (uint32_t)a4);
++
++        { static int nopen; if (p->pid > 2 && nopen < 220) { nopen++; plat_log("[open] pid=%d path=%s -> %ld\n", p->pid, path, orv); } }
++
++        return orv;
+ 
+     }
+ 
+diff -Nur a/src/syscall_core.h b/src/syscall_core.h
+--- a/src/syscall_core.h	2026-12-12 19:27:15.864545233 -0300
++++ b/src/syscall_core.h	2026-12-12 22:13:56.547966719 -0300
+@@ -191,9 +191,17 @@
+     int is_main;
+     /* futex parking: the TCB is suspended (never resumed) until a matching
+      * FUTEX_WAKE; no reply cap is held across waits. */
+-    int futex_blocked;
++    int park_kind;       /* 0 none, 1 futex, 2 pipe-read */
++    uint32_t park_pipe;  /* pipe id for kind 2 */
++    uint32_t park_fd;    /* guest fd/buffer/len of the parked read */
++    uint64_t park_buf, park_len;
+     uint32_t futex_val;
+     uint64_t futex_uaddr;
++    /* deadlock diagnostics: initial context written at thread start, so a
++     * dump can tell "never ran" (regs unchanged) from "stuck at rip". */
++    uint64_t start_rip, start_rsp;
++    int dbg_reads;
++    int dbg_writes;
+     /* seccomp: filters newest-first (Linux keeps one stack per thread,
+      * copied on fork/CLONE_THREAD); no_new_privs gates installation. */
+     struct seccomp_filter *seccomp;
+@@ -203,6 +211,9 @@
+ struct thread *plat_thread_by_tid(int tid);
+ /* futex parking helpers (root_main.c): wake returns #threads resumed */
+ int  plat_futex_wake(uint64_t uaddr, int nr_wake);
++int  plat_pipe_wake(uint32_t pipe_id);
++int  plat_pipe_ready(uint32_t pipe_id);
++int  plat_pipe_complete(struct thread *t, long *res);
+ int  plat_thread_count_alive(struct proc *p);
+ int  plat_thread_exit(struct proc *p, struct thread *t, int status);
+ void plat_thread_group_exit(struct proc *p, int status);

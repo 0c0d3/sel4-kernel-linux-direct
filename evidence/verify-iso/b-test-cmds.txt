@@ -1,0 +1,7 @@
+echo C_MARKER_START
+hello
+uname -a
+id; pwd
+ls /
+cat /etc/os-release
+echo C_MARKER_END

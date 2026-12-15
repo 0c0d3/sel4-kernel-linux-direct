@@ -1,0 +1,51 @@
+mmap 412
+read 169
+close 121
+openat 119
+mprotect 113
+fstat 104
+prctl 16
+fadvise64 14
+rt_sigaction 11
+rt_sigprocmask 9
+access 8
+munmap 8
+pread64 6
+brk 5
+set_robust_list 5
+rseq 5
+fcntl 5
+futex 5
+gettid 5
+prlimit64 4
+getpid 4
+sigaltstack 4
+execve 3
+arch_prctl 3
+set_tid_address 3
+getrandom 3
+readlink 3
+geteuid 2
+newfstatat 2
+dup 2
+clone3 2
+madvise 2
+exit 2
+exit_group 2
+statfs 2
+getuid 1
+getgid 1
+getppid 1
+getegid 1
+seccomp 1
+clone 1
+wait4 1
+unshare 1
+sched_getaffinity 1
+pipe2 1
+write 1
+
+CLONE:
+1494799 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7ee647aff990, parent_tid=0x7ee647aff990, exit_signal=0, stack=0x7ee6472ff000, stack_size=0x7fff40, tls=0x7ee647aff6c0} => {parent_tid=[1494800]}, 88) = 1494800
+1494799 clone(child_stack=NULL, flags=CLONE_NEWUSER|SIGCHLD) = 1494801
+1494799 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7ee647aff990, parent_tid=0x7ee647aff990, exit_signal=0, stack=0x7ee6472ff000, stack_size=0x7fff40, tls=0x7ee647aff6c0} => {parent_tid=[1494802]}, 88) = 1494802

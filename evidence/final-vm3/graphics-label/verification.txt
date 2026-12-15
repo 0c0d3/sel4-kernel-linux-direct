@@ -1,0 +1,20 @@
+LABEL-FIX W3 verification (2026-12-12)
+Sandbox: /tmp/opencode/sel4-direct6/labelfix/
+Source fix (sandbox copy, then same one line applied to project):
+  -#define GFX_DRIVER_LABEL "userspace Bochs VBE (seL4 root task)"
+  +#define GFX_DRIVER_LABEL "userspace virtio-gpu PCI (seL4 root task)"
+  Rendered window line: driver: userspace virtio-gpu PCI (seL4 root task)
+Build: copied build.sh/run.sh pipeline in sandbox; in the sandbox copy only,
+  build.sh's redundant -DGFX_DRIVER_LABEL=... override was removed so the
+  frame proves the patched source default (project build.sh unchanged).
+  root-task.elf sha256 064d4fc0abed9c7036c610f21d7e570e16f56b3eebba6016dc63711783f58ac8
+  kernel sha256 cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (pristine, unchanged)
+  strings bin/gfx-app: "userspace virtio-gpu PCI (seL4 root task)", no Bochs string.
+Boot: QEMU virtio-only (-vga none -device virtio-gpu-pci,id=gpu0, screendump gpu0),
+  see capture-info.txt qemu_cmd and serial.log ([vgpu] SUCCESS, GFXAPP_READY).
+Frames (1024x768): nonblack 100.0% frame-1/2/3 (64x48 stats in capture-info.txt).
+Diff frame-1 vs frame-2: 24.9% (128x96, capture.py diff_pct method); frame-2 == frame-3 (paused).
+Visual check: frame-1-initial-gpu0.png and gfx-sel4-demo-fixed.gif read
+  "driver: userspace virtio-gpu PCI (seL4 root task)" inside the window, layout intact.
+Keys in serial.log: RIGHT x3, DOWN x2, SPACE, Q, R -> pos x=266 y=265, last key R.
+GIF: gfx-sel4-demo-fixed.gif (frame-1 + frame-2, 800x600, 900 ms/frame, make_frames_gif.py)

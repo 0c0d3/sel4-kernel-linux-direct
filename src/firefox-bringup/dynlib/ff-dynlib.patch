@@ -1,0 +1,1563 @@
+diff -ruN a/src/ff_fs.h b/src/ff_fs.h
+--- a/src/ff_fs.h	1969-12-31 21:00:00.000000000 -0300
++++ b/src/ff_fs.h	2026-12-12 14:57:53.549629096 -0300
+@@ -0,0 +1,63 @@
++/* ff_fs.h -- FF-FS on-disk format + root-task API.
++ *
++ * FF-FS is a deliberately simple, read-only, indexed file image served
++ * from a virtio-blk PCI disk by the seL4 root task (userspace driver).
++ * There are NO embedded C arrays for payload files: the root task reads
++ * the index at boot and services open/read/lseek/stat from the disk.
++ *
++ * Layout (little endian, all offsets absolute in the raw image):
++ *
++ *   0x000  struct ff_fs_header (512 bytes)
++ *   0x200  struct ff_fs_entry[count] (512 bytes each)
++ *   data_offset (4096-aligned) file payloads, each 4096-aligned
++ *
++ * The builder (build_firefox_img.py) and the root task must agree on the
++ * sizes below; static asserts in root_main.c enforce the C side.
++ */
++#pragma once
++#include <stdint.h>
++
++#define FF_FS_MAGIC          "FFFSIMG1"
++#define FF_FS_MAGIC_LEN      8
++#define FF_FS_VERSION        1u
++#define FF_FS_ENTRY_SIZE     512u
++#define FF_FS_HEADER_SIZE    512u
++#define FF_FS_PATH_MAX       384u   /* on-disk path field (with NUL) */
++#define FF_FS_NAME_MAX       160u   /* root-task lookup limit (matches core) */
++#define FF_FS_MAX_ENTRIES    512    /* root-task index capacity */
++#define FF_FS_DATA_ALIGN     4096u
++
++struct ff_fs_header {
++    char     magic[FF_FS_MAGIC_LEN]; /* "FFFSIMG1" */
++    uint32_t version;                /* FF_FS_VERSION */
++    uint32_t entry_size;             /* FF_FS_ENTRY_SIZE */
++    uint32_t count;                  /* number of index entries */
++    uint32_t flags;                  /* bit0: payloads 4096-aligned */
++    uint64_t index_offset;           /* 512 */
++    uint64_t data_offset;            /* first payload offset */
++    uint64_t image_size;             /* total raw image bytes */
++    uint8_t  reserved[FF_FS_HEADER_SIZE - 0x30];
++} __attribute__((packed));
++
++struct ff_fs_entry {
++    char     path[FF_FS_PATH_MAX];   /* absolute, leading '/', NUL padded */
++    uint64_t offset;                 /* absolute offset in image */
++    uint64_t size;                   /* file size in bytes */
++    uint32_t mode;                   /* permission bits (0777) */
++    uint32_t type;                   /* FF_FS_TYPE_FILE only, for now */
++    uint32_t reserved0;
++    uint8_t  sha256[32];             /* sha256 of file payload (manifest) */
++    uint8_t  reserved1[FF_FS_ENTRY_SIZE - 0x19c - 32];
++} __attribute__((packed));
++
++#define FF_FS_TYPE_FILE 1u
++
++_Static_assert(sizeof(struct ff_fs_header) == FF_FS_HEADER_SIZE, "ff header size");
++_Static_assert(sizeof(struct ff_fs_entry) == FF_FS_ENTRY_SIZE, "ff entry size");
++
++/* ---- implemented by root_main.c, called from the syscall core ---- */
++int  ff_fs_count(void);
++int  ff_fs_entry(int i, const char **path_out, uint64_t *size_out,
++                 uint32_t *mode_out);
++int  ff_fs_pread(uint32_t id, uint64_t off, void *buf, uint32_t len);
++int  ff_fs_ready(void);
+diff -ruN a/src/gen_ramfs.py b/src/gen_ramfs.py
+--- a/src/gen_ramfs.py	2026-12-12 12:17:11.688664277 -0300
++++ b/src/gen_ramfs.py	2026-12-12 16:31:01.088669245 -0300
+@@ -76,6 +76,9 @@
+     ("bin/uname", "bin/uname", 0o755),
+     ("bin/busybox", "bin/busybox", 0o755),
+     ("bin/minish", "bin/minish", 0o755),
++    ("bin/fsmap", "bin/fsmap", 0o755),
++    ("bin/t1", "bin/t1", 0o755),
++    ("bin/t2", "bin/t2", 0o755),
+     ("etc/os-release", "etc/os-release", 0o644),
+     ("etc/hostname", "etc/hostname", 0o644),
+     ("README.txt", "README.txt", 0o644),
+@@ -92,12 +95,24 @@
+     ("lib/x86_64-linux-gnu/libc.so.6", "lib/x86_64-linux-gnu/libc.so.6", 0o755),
+     ("lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", 0o755),
+     ("lib64/ld-linux-x86-64.so.2", "lib64/ld-linux-x86-64.so.2", 0o755),
++    # FIREFOX-PROBE Attempt A (sandbox copy only): firefox-bin direct
++    # ldd closure only (libdl/libstdc++/libm/libgcc_s/libpthread + libc/ld)
++    # plus its tiny dependentlibs.list manifest. No libxul/moz/gtk libs.
++    ("usr/lib/firefox/firefox-bin", "usr/lib/firefox/firefox-bin", 0o755),
++    ("usr/lib/firefox/firefox", "usr/lib/firefox/firefox", 0o755),
++    ("usr/lib/firefox/dependentlibs.list", "usr/lib/firefox/dependentlibs.list", 0o644),
++    ("lib/x86_64-linux-gnu/libdl.so.2", "lib/x86_64-linux-gnu/libdl.so.2", 0o755),
++    ("lib/x86_64-linux-gnu/libstdc++.so.6", "lib/x86_64-linux-gnu/libstdc++.so.6", 0o755),
++    ("lib/x86_64-linux-gnu/libm.so.6", "lib/x86_64-linux-gnu/libm.so.6", 0o755),
++    ("lib/x86_64-linux-gnu/libgcc_s.so.1", "lib/x86_64-linux-gnu/libgcc_s.so.1", 0o755),
++    ("lib/x86_64-linux-gnu/libpthread.so.0", "lib/x86_64-linux-gnu/libpthread.so.0", 0o755),
+ ]
+ SYNTH = {
+     "etc/passwd": b"root:x:0:0:root:/root:/bin/sh\n",
+     "etc/group": b"root:x:0:\n",
+ }
+ DIRS = ["", "bin", "sbin", "usr", "usr/bin", "usr/lib", "usr/lib/x86_64-linux-gnu",
++        "usr/lib/firefox",
+         "lib", "lib/x86_64-linux-gnu", "lib64",
+         "etc", "proc", "sys", "dev", "tmp", "root", "mnt"]
+ # symlink farm: every symlink under rootfs/bin (target busybox) + sh
+@@ -161,7 +176,7 @@
+     f.write("\n".join(datas))
+     f.write("\nstatic const struct ramnode ramfs_nodes[] = {\n")
+     for (path, typ, dn, ln, tgt, maj, minor, mode, ino_) in nodes:
+-        f.write(' { "%s", %s, %s, %u, "%s", %d, %d, 0%o, %sULL },\n' % (
++        f.write(' { "%s", %s, %s, %u, "%s", %d, %d, 0%o, %sULL, 0 },\n' % (
+             esc(path), "NODE_" + typ, dn if dn else "0", ln, esc(tgt), maj, minor, mode, ino_))
+     f.write("};\nstatic const unsigned ramfs_nodes_count = %d;\n" % len(nodes))
+ print(f"wrote {OUT}: {len(nodes)} nodes, rootfs={ROOTFS}")
+diff -ruN a/src/root_main.c b/src/root_main.c
+--- a/src/root_main.c	2026-12-12 12:09:17.404528283 -0300
++++ b/src/root_main.c	2026-12-12 17:25:01.604867586 -0300
+@@ -25,6 +25,7 @@
+ #include <stddef.h>
+ #include "syscall_core.h"
+ #include "dynld_adapter.h" /* F4 dynamic loader (LD_SO) over F2 primitives */
++#include "ff_fs.h"
+ 
+ /* ---------- freestanding string/mem helpers (gcc may emit these) ---------- */
+ void *memcpy(void *d, const void *s, uint64_t n) { unsigned char *dd = d; const unsigned char *ss = s; for (uint64_t i = 0; i < n; i++) dd[i] = ss[i]; return d; }
+@@ -153,7 +154,7 @@
+ 
+ void plat_log(const char *fmt, ...);
+ /* ---------- untyped allocator ---------- */
+-struct utstate { word cap; uint64_t offset; uint32_t size_bits; int is_device; };
++struct utstate { word cap; uint64_t offset; uint32_t size_bits; int is_device; uint8_t exhausted; };
+ static struct utstate uts[230];
+ static int nuts;
+ /* Retype semantics (kernel src/object/untyped.c):
+@@ -166,24 +167,31 @@
+ static int alloc_object(word type, word size_bits, word *slot_out)
+ {
+     uint64_t need = 1ULL << size_bits;
+-    for (int i = 0; i < nuts; i++) {
+-        if (uts[i].is_device) continue;
+-        uint64_t total = 1ULL << uts[i].size_bits;
+-        uint64_t off = (uts[i].offset + need - 1) & ~(need - 1);
+-        if (off + need > total) continue;
+-        word slot = slot_alloc();
+-        if (!slot) return -100;
+-        word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
+-        word rootc = ROOT_CNODE_CAP;
+-        int e = invoke(uts[i].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
+-        if (e == 0) { uts[i].offset = off + need; *slot_out = slot; return 0; }
+-        if (e == 10 /*seL4_NotEnoughMemory*/ && uts[i].offset != 0) {
+-            /* kernel may have reset watermark (no children): resync and retry once */
+-            uts[i].offset = 0;
+-            e = invoke(uts[i].cap, 1, mrs, 6, &rootc, 1, 0);
+-            if (e == 0) { uts[i].offset = need; *slot_out = slot; return 0; }
++    for (int pass = 0; pass < 2; pass++) {
++        for (int i = 0; i < nuts; i++) {
++            if (uts[i].is_device || uts[i].exhausted) continue;
++            uint64_t total = 1ULL << uts[i].size_bits;
++            uint64_t off = (uts[i].offset + need - 1) & ~(need - 1);
++            if (off + need > total) { uts[i].exhausted = 1; continue; }
++            word slot = slot_alloc();
++            if (!slot) return -100;
++            word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
++            word rootc = ROOT_CNODE_CAP;
++            int e = invoke(uts[i].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
++            if (e == 0) { uts[i].offset = off + need; *slot_out = slot; return 0; }
++            if (e == 10 /*seL4_NotEnoughMemory*/ && uts[i].offset != 0) {
++                /* kernel may have reset watermark (no children): resync and retry once */
++                uts[i].offset = 0;
++                e = invoke(uts[i].cap, 1, mrs, 6, &rootc, 1, 0);
++                if (e == 0) { uts[i].offset = need; *slot_out = slot; return 0; }
++            }
++            slot_free(slot);
++            uts[i].exhausted = 1;   /* full (children alive): don't retry every alloc */
+         }
+-        slot_free(slot);
++        /* second chance: children of an exhausted untyped may have been freed */
++        int any = 0;
++        for (int i = 0; i < nuts; i++) if (uts[i].exhausted) { uts[i].exhausted = 0; any = 1; }
++        if (!any) break;
+     }
+     plat_log("[disp] alloc_object FAILED type=%lu sizebits=%lu slots_used_cursor=%lu free_n=%d\n", type, size_bits, slot_cursor, slot_free_n);
+     return -101;
+@@ -330,7 +338,11 @@
+ }
+ static struct pageent *find_page(struct proc *p, uint64_t va_page)
+ {
+-    for (int i = 0; i < p->npages; i++) if (p->pages[i].va == va_page) return &p->pages[i];
++    for (int i = 0; i < p->npages; i++) {
++        struct pageent *e = &p->pages[i];
++        if (e->va == va_page) return e;
++        if (e->span > 1 && va_page >= e->va && va_page < e->va + (uint64_t)e->span * 4096) return e;
++    }
+     return 0;
+ }
+ static int add_page(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t kind)
+@@ -339,7 +351,7 @@
+     if (e) { e->frame_cap = frame_cap; e->kind = kind; return 0; }
+     if (p->npages >= MAX_PAGES) return -1;
+     e = &p->pages[p->npages++];
+-    e->va = va_page; e->frame_cap = frame_cap; e->kind = kind; e->mapped = 0;
++    e->va = va_page; e->frame_cap = frame_cap; e->kind = kind; e->mapped = 0; e->span = 1;
+     return 0;
+ }
+ static int page_map_guest(struct proc *p, uint64_t va_page, uint32_t frame_cap)
+@@ -465,36 +477,54 @@
+         if (p->pages[i].kind == PG_IPC) continue;
+         vm_unmap_page(p, p->pages[i].va);
+     }
++    p->nfilemaps = 0; /* exec: new image, ranges from the old one are gone */
+ }
+-int gmem_read(struct proc *p, uint64_t addr, void *buf, uint64_t len)
++static int large_win_map(word cap);      /* defined with the filemap block below */
++static void large_win_unmap(word cap);
++static int gmem_access(struct proc *p, uint64_t addr, void *buf, uint64_t len, int write)
+ {
+-    unsigned char *dst = buf; uint64_t done = 0;
++    unsigned char *b = buf; uint64_t done = 0;
+     while (done < len) {
+         uint64_t va = addr + done;
+         struct pageent *e = find_page(p, va & PAGE_MASK);
+         if (!e) return done ? (int)done : -1;
+-        uint64_t off = va & 4095; uint64_t chunk = 4096 - off; if (chunk > len - done) chunk = len - done;
+-        int _was; int er = win_begin(p, va & PAGE_MASK, e->frame_cap, &_was); if (er) return er;
+-        memcpy(dst + done, (void *)(uintptr_t)(WINDOW_VA + off), chunk);
+-        win_end(p, va & PAGE_MASK, e->frame_cap, _was);
++        uint64_t off = va - e->va;
++        uint64_t chunk = (uint64_t)(e->span ? e->span : 1) * 4096 - off;
++        if (chunk > len - done) chunk = len - done;
++        if (e->span == 0 || off + chunk > (uint64_t)(e->span ? e->span : 1) * 4096) {
++            plat_log("[disp] gmem GUARD pid=%d va=%lx e=%lx span=%u kind=%u mapped=%u cap=%u off=%lx chunk=%lx len=%lx done=%lx\n",
++                     p->pid, va, e->va, e->span, e->kind, e->mapped, e->frame_cap, off, chunk, len, done);
++            if (e->span <= 1) {
++                if (off >= 4096) return -1;
++                uint64_t lim = 4096 - off; if (chunk > lim) chunk = lim;
++            } else {
++                uint64_t lim = (uint64_t)e->span * 4096 - off; if (chunk > lim) chunk = lim;
++            }
++        }
++        if (e->span > 1) {
++            int er = large_win_map(e->frame_cap);
++            if (er) return er;
++            if (write) memcpy((void *)(uintptr_t)(LARGE_WINDOW_VA + off), b + done, chunk);
++            else memcpy(b + done, (void *)(uintptr_t)(LARGE_WINDOW_VA + off), chunk);
++            large_win_unmap(e->frame_cap);
++        } else {
++            int _was; int er = win_begin(p, va & PAGE_MASK, e->frame_cap, &_was);
++            if (er) return er;
++            if (write) memcpy((void *)(uintptr_t)(WINDOW_VA + off), b + done, chunk);
++            else memcpy(b + done, (void *)(uintptr_t)(WINDOW_VA + off), chunk);
++            win_end(p, va & PAGE_MASK, e->frame_cap, _was);
++        }
+         done += chunk;
+     }
+     return (int)done;
+ }
++int gmem_read(struct proc *p, uint64_t addr, void *buf, uint64_t len)
++{
++    return gmem_access(p, addr, buf, len, 0);
++}
+ int gmem_write(struct proc *p, uint64_t addr, const void *buf, uint64_t len)
+ {
+-    const unsigned char *src = buf; uint64_t done = 0;
+-    while (done < len) {
+-        uint64_t va = addr + done;
+-        struct pageent *e = find_page(p, va & PAGE_MASK);
+-        if (!e) return done ? (int)done : -1;
+-        uint64_t off = va & 4095; uint64_t chunk = 4096 - off; if (chunk > len - done) chunk = len - done;
+-        int _was; int er = win_begin(p, va & PAGE_MASK, e->frame_cap, &_was); if (er) return er;
+-        memcpy((void *)(uintptr_t)(WINDOW_VA + off), src + done, chunk);
+-        win_end(p, va & PAGE_MASK, e->frame_cap, _was);
+-        done += chunk;
+-    }
+-    return (int)done;
++    return gmem_access(p, addr, (void *)buf, len, 1);
+ }
+ uint64_t gmem_read_str(struct proc *p, uint64_t addr, char *buf, uint64_t maxlen)
+ {
+@@ -921,7 +951,12 @@
+     if (e) { LOG("[disp] exec pid=%d path=%s resolve err=%d\n", p->pid, path, e); return e; }
+     const unsigned char *data; uint32_t len;
+     if (dyn) { data = dyn->data; len = dyn->len; } else { data = node->data; len = node->len; }
+-    if (!data) return -2;
++    if (!data) {
++        if (node && node->ff_id)
++            LOG("[disp] exec %s: FF-FS disk file (id=%u) needs file-backed mmap/exec; ff_fs_pread(0..%lu) interface ready\n",
++                norm, node->ff_id, (unsigned long)node->len);
++        return -2;
++    }
+     /* save fd table is in p (untouched by loader); cloexec fds closed by core before call */
+     /* Dynamic guest (ET_DYN, or ET_EXEC with PT_INTERP): hand over to the
+        F4 loader in LD_SO mode. It preloads main + PT_INTERP + the
+@@ -992,6 +1027,8 @@
+     child->exe_node = parent->exe_node; child->exe_dyn = parent->exe_dyn;
+     child->brk_base = parent->brk_base; child->brk_cur = parent->brk_cur;
+     child->mmap_cursor = parent->mmap_cursor;
++    child->nfilemaps = parent->nfilemaps;
++    memcpy(child->filemaps, parent->filemaps, sizeof(parent->filemaps));
+     child->stack_top = parent->stack_top; child->stack_bottom_limit = parent->stack_bottom_limit;
+     child->fs_base = parent->fs_base; child->gs_base = parent->gs_base;
+     child->sigmask = parent->sigmask; child->umask = parent->umask;
+@@ -1009,7 +1046,28 @@
+         struct pageent *pe = &parent->pages[i];
+         if (pe->kind == PG_IPC) continue;
+         uint64_t va = pe->va;
+-        word slot; e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
++        word slot;
++        if (pe->span > 1) {
++            /* LargePage: copy 4 KiB at a time into the child (correct, not
++               capacity-optimised; fork of a huge file map is rare). */
++            int e2 = large_win_map(pe->frame_cap);
++            if (e2) { LOG("[disp] fork large window err=%d va=%lx\n", e2, va); return -12; }
++            for (uint32_t k = 0; k < pe->span; k++) {
++                uint64_t v = pe->va + (uint64_t)k * 4096;
++                e = alloc_object(8, 12, &slot);
++                if (e) { large_win_unmap(pe->frame_cap); return -12; }
++                int _w2;
++                if (win_begin(child, v, slot, &_w2)) { delete_cap(slot); large_win_unmap(pe->frame_cap); return -12; }
++                memcpy((void *)(uintptr_t)WINDOW_VA, (void *)(uintptr_t)(LARGE_WINDOW_VA + (uint64_t)k * 4096), 4096);
++                win_end(child, v, slot, _w2);
++                if (add_page(child, v, slot, pe->kind)) { delete_cap(slot); large_win_unmap(pe->frame_cap); return -12; }
++                int er = page_map_guest(child, v, slot);
++                if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, v); large_win_unmap(pe->frame_cap); return -12; }
++            }
++            large_win_unmap(pe->frame_cap);
++            continue;
++        }
++        e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
+         { int _w1; if (win_begin(parent, va, pe->frame_cap, &_w1)) { delete_cap(slot); return -12; }
+         memcpy(bounce, (void *)(uintptr_t)WINDOW_VA, 4096);
+         win_end(parent, va, pe->frame_cap, _w1); }
+@@ -1032,10 +1090,315 @@
+     return 0;
+ }
+ 
++/* ---------- file-backed mmap (FF-FS) ----------
++ * Ranges registered by mmap(fd) are backed by the disk image; pages are
++ * materialized only when the guest faults them in (ld.so reserves the
++ * whole 184 MiB span of libxul before mapping segments, so eager copies
++ * would exhaust frames/caps). A page fault inside a range reads the
++ * corresponding image offset via ff_fs_pread() into a fresh frame.
++ *
++ * Capacity: the root CNode has only ~4k free slots, one per resident
++ * frame. Fully covered 2 MiB chunks are therefore backed by a seL4
++ * LargePage (one cap per 512 pages); edges and split ranges stay 4 KiB.
++ * A partially munmapped LargePage is demoted: its content is copied into
++ * 4 KiB frames for the pages that remain mapped (private writes kept).
++ */
++#define LARGE_WINDOW2_VA (LARGE_WINDOW_VA + LARGE_PAGE_SIZE)
++
++static void vm_filemap_log(const char *what, struct proc *p, uint64_t a, uint64_t b, uint64_t c)
++{
++    LOG("[disp] filemap %s pid=%d a=%lx b=%lx c=%lx n=%d\n", what, p->pid, a, b, c, p->nfilemaps);
++}
++
++/* Ensure PDPT+PD for va exist, but do NOT create a page table.
++ * *pt_present is set when the PD slot already holds a PT (LargePage_Map
++ * would then be rejected by the kernel). */
++static int ensure_pd(struct proc *p, uint64_t va, int *pt_present)
++{
++    uint64_t pml4_idx = (va >> 39) & 511;
++    uint64_t pdpt_idx = (va >> 30) & 511;
++    uint64_t pd_idx = (va >> 21) & 511;
++    uint64_t key_pdpt = 0x300000000ULL | pml4_idx;
++    uint64_t key_pd = 0x200000000ULL | (pml4_idx << 9) | pdpt_idx;
++    uint64_t key_pt = 0x100000000ULL | (pml4_idx << 18) | (pdpt_idx << 9) | pd_idx;
++    uint32_t pdpt_cap = 0, pd_cap = 0;
++    if (pt_present) *pt_present = 0;
++    for (int i = 0; i < p->nptcache; i++) {
++        struct ptcache *e = &p->ptcache[i];
++        if (!e->used) continue;
++        if (e->key == key_pdpt) pdpt_cap = e->cap;
++        else if (e->key == key_pd) pd_cap = e->cap;
++        else if (e->key == key_pt && pt_present) *pt_present = 1;
++    }
++    word out[4];
++    if (!pdpt_cap) {
++        word slot; int er = alloc_object(5 /*PDPT*/, 12, &slot); if (er) return er;
++        word caps[1] = { p->pml4_cap }; word mrs[2] = { pml4_idx << 39, 0 };
++        er = invoke(slot, 33 /*PDPT_Map*/, mrs, 2, caps, 1, out); if (er) return -200 - er;
++        if (p->nptcache >= MAX_PTCACHE) return -300;
++        p->ptcache[p->nptcache].key = key_pdpt; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++    }
++    if (!pd_cap) {
++        uint64_t vaddr = (pml4_idx << 39) | (pdpt_idx << 30);
++        word slot; int er = alloc_object(11 /*PD*/, 12, &slot); if (er) return er;
++        word caps[1] = { p->pml4_cap }; word mrs[2] = { vaddr, 0 };
++        er = invoke(slot, 35 /*PD_Map*/, mrs, 2, caps, 1, out); if (er) return -400 - er;
++        if (p->nptcache >= MAX_PTCACHE) return -300;
++        p->ptcache[p->nptcache].key = key_pd; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++    }
++    return 0;
++}
++
++/* Map a 2 MiB frame into the root scratch window. A minted copy is used
++ * so the original cap may stay mapped in a guest vspace (same technique
++ * as win_begin for 4 KiB frames). */
++static word large_win_slot;
++static int large_win_map(word cap)
++{
++    int ptp = 0;
++    int e = ensure_pd(&root_vspace_holder, LARGE_WINDOW_VA, &ptp);
++    if (e) { LOG("[disp] large window ensure_pd err=%d\n", e); return e; }
++    if (ptp) { LOG("[disp] large window PD slot already has a PT (cap=%lu)\n", cap); return -1; }
++    if (large_win_slot) return -2;
++    word sslot = slot_alloc();
++    if (!sslot) return -100;
++    word rcaps[1] = { ROOT_CNODE_CAP }; word out[4];
++    word mm[6] = { sslot, 64, cap, 64, 15, 0 };
++    int me = invoke(ROOT_CNODE_CAP, 21 /*CNodeMint*/, mm, 6, rcaps, 1, out);
++    if (me) { slot_free(sslot); LOG("[disp] large window mint err=%d cap=%lu\n", me, cap); return me; }
++    word caps[1] = { ROOT_VSPACE_CAP }; word mrs[3] = { LARGE_WINDOW_VA, 15, 0 };
++    int r = invoke(sslot, 39 /*Page_Map*/, mrs, 3, caps, 1, out);
++    if (r) { delete_cap(sslot); LOG("[disp] large window Page_Map err=%d cap=%lu\n", r, cap); return r; }
++    large_win_slot = sslot;
++    return 0;
++}
++static void large_win_unmap(word cap)
++{
++    (void)cap;
++    if (!large_win_slot) return;
++    word out[4]; invoke(large_win_slot, 40 /*Page_Unmap*/, 0, 0, 0, 0, out);
++    delete_cap(large_win_slot);
++    large_win_slot = 0;
++}
++
++/* Page_Map for a frame spanning `span` pages (1 = Page, 512 = LargePage). */
++static int page_map_guest_span(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t span)
++{
++    if (span > 1) {
++        int ptp = 0;
++        int e = ensure_pd(p, va_page, &ptp);
++        if (e) return e;
++        if (ptp) return -770; /* PT already installed: cannot map a LargePage here */
++    } else {
++        int e = ensure_tables(p, va_page);
++        if (e) return e;
++    }
++    word caps[1] = { p->pml4_cap };
++    word mrs[3] = { va_page, 15 /*AllRights*/, 0 };
++    word out[4];
++    int e = invoke(frame_cap, 39 /*Page_Map*/, mrs, 3, caps, 1, out);
++    if (e) return -600 - e;
++    struct pageent *pe = find_page(p, va_page); if (pe) pe->mapped = 1;
++    return 0;
++}
++
++int vm_add_filemap(struct proc *p, uint64_t start, uint64_t end, uint32_t ff_id, uint64_t file_off, uint32_t flags)
++{
++    struct filemap old[MAX_FILEMAPS];
++    int no = p->nfilemaps;
++    if (no > MAX_FILEMAPS) no = MAX_FILEMAPS;
++    memcpy(old, p->filemaps, (uint64_t)no * sizeof(old[0]));
++    p->nfilemaps = 0;
++    for (int i = 0; i < no; i++) {
++        struct filemap *r = &old[i];
++        if (r->end <= start || r->start >= end) {
++            if (p->nfilemaps < MAX_FILEMAPS) p->filemaps[p->nfilemaps++] = *r;
++        } else {
++            if (r->start < start && p->nfilemaps < MAX_FILEMAPS) {
++                struct filemap k = *r; k.end = start;
++                p->filemaps[p->nfilemaps++] = k;
++            }
++            if (r->end > end && p->nfilemaps < MAX_FILEMAPS) {
++                struct filemap k = *r;
++                k.start = end;
++                k.file_off = r->file_off + (end - r->start);
++                p->filemaps[p->nfilemaps++] = k;
++            }
++        }
++    }
++    if (p->nfilemaps >= MAX_FILEMAPS) { vm_filemap_log("table-full", p, start, end, 0); return -12; }
++    struct filemap *n = &p->filemaps[p->nfilemaps++];
++    n->start = start; n->end = end; n->file_off = file_off; n->ff_id = ff_id; n->flags = flags;
++    return 0;
++}
++
++static struct filemap *vm_find_filemap(struct proc *p, uint64_t va)
++{
++    for (int i = p->nfilemaps - 1; i >= 0; i--)
++        if (va >= p->filemaps[i].start && va < p->filemaps[i].end) return &p->filemaps[i];
++    return 0;
++}
++
++int vm_is_filemap(struct proc *p, uint64_t va)
++{
++    return vm_find_filemap(p, va & PAGE_MASK) != 0;
++}
++
++/* Map one file-backed page at va. Tries a LargePage for a fully covered
++ * 2 MiB chunk first; falls back to a 4 KiB page. Returns 0 on success,
++ * -errno on failure, 1 if va is not file-backed. */
++static int vm_map_file_page(struct proc *p, uint64_t va, struct filemap *fm)
++{
++    uint64_t chunk = va & ~(LARGE_PAGE_SIZE - 1);
++    if (chunk >= fm->start && chunk + LARGE_PAGE_SIZE <= fm->end) {
++        int busy = 0;
++        for (int i = 0; i < p->npages && !busy; i++) {
++            struct pageent *pe = &p->pages[i];
++            uint64_t ps = pe->va, pd = pe->va + (uint64_t)pe->span * 4096;
++            if (ps < chunk + LARGE_PAGE_SIZE && pd > chunk) busy = 1;
++        }
++        int ptp = 0;
++        int pe2 = busy ? -1 : ensure_pd(p, chunk, &ptp);
++        if (!busy && pe2 == 0 && !ptp) {
++            word slot; int er = alloc_object(9 /*LargePage*/, 21, &slot);
++            if (!er) {
++                er = large_win_map(slot);
++                if (!er) {
++                    uint64_t foff = fm->file_off + (chunk - fm->start);
++                    unsigned char *w = (unsigned char *)(uintptr_t)LARGE_WINDOW_VA;
++                    memset(w, 0, LARGE_PAGE_SIZE);
++                    int r = ff_fs_pread(fm->ff_id, foff, w, (uint32_t)LARGE_PAGE_SIZE);
++                    large_win_unmap(slot);
++                    if (r < 0) { delete_cap(slot); LOG("[disp] filemap large pread FAILED pid=%d id=%u off=%lx err=%d\n", p->pid, fm->ff_id, foff, r); return -5; }
++                    if (add_page(p, chunk, slot, PG_FILE)) { delete_cap(slot); return -12; }
++                    struct pageent *pe = find_page(p, chunk); if (pe) pe->span = 512;
++                    er = page_map_guest_span(p, chunk, slot, 512);
++                    if (!er) {
++                        static int nlarge;
++                        if ((nlarge++ & 15) == 0) LOG("[disp] filemap LARGE pid=%d va=%lx id=%u off=%lx (n=%d)\n", p->pid, chunk, fm->ff_id, foff, nlarge);
++                        return 0;
++                    }
++                    vm_unmap_page(p, chunk);
++                    LOG("[disp] filemap large guest map err=%d va=%lx; falling back 4K\n", er, chunk);
++                } else delete_cap(slot);
++            } else LOG("[disp] filemap large alloc err=%d va=%lx\n", er, chunk);
++        }
++    }
++    uint64_t foff = fm->file_off + (va - fm->start);
++    word slot; int er = alloc_object(8 /*Page*/, 12, &slot);
++    if (er) { LOG("[disp] filemap alloc frame FAILED pid=%d va=%lx err=%d npages=%d\n", p->pid, va, er, p->npages); return -12; }
++    int _was; er = win_begin(p, va, slot, &_was);
++    if (er) { delete_cap(slot); LOG("[disp] filemap win_begin err=%d va=%lx\n", er, va); return -12; }
++    unsigned char *w = (unsigned char *)(uintptr_t)WINDOW_VA;
++    memset(w, 0, 4096);
++    int r = ff_fs_pread(fm->ff_id, foff, w, 4096);
++    win_end(p, va, slot, _was);
++    if (r < 0) { delete_cap(slot); LOG("[disp] filemap pread FAILED pid=%d id=%u off=%lx err=%d\n", p->pid, fm->ff_id, foff, r); return -5; }
++    if (add_page(p, va, slot, PG_FILE)) { delete_cap(slot); return -12; }
++    er = page_map_guest(p, va, slot);
++    if (er) { LOG("[disp] filemap map guest err=%d va=%lx\n", er, va); return -12; }
++    return 0;
++}
++
++/* Register a file-backed mmap. fixed!=0 honours addr and first tears the
++ * range down; otherwise the bump cursor is used. */
++int vm_mmap_file(struct proc *p, uint64_t addr, uint64_t plen, uint32_t flags,
++                 uint32_t ff_id, uint64_t off, uint64_t *out)
++{
++    int fixed = (flags & 0x10) != 0;
++    uint64_t use;
++    if (fixed) {
++        if (addr & 4095) return -22;
++        use = addr;
++        vm_munmap_range(p, use, use + plen);
++    } else {
++        use = p->mmap_cursor;
++        if (use + plen > MMAP_REGION_HIGH || use + plen < use) return -12;
++        p->mmap_cursor += plen;
++    }
++    int e = vm_add_filemap(p, use, use + plen, ff_id, off, flags);
++    if (e) return e;
++    vm_filemap_log("mmap", p, use, plen, off);
++    *out = use;
++    return 0;
++}
++
++/* Copy the still-valid part of a LargePage into 4 KiB frames before
++ * dropping it (a munmap split the chunk). [start,end) is the munmapped
++ * range; filemap ranges are already updated by the caller. */
++static void vm_demote_large(struct proc *p, int idx, uint64_t start, uint64_t end)
++{
++    struct pageent *pe = &p->pages[idx];
++    uint64_t base = pe->va;
++    uint32_t cap = pe->frame_cap;
++    if (pe->mapped) { word out[4]; invoke(cap, 40, 0, 0, 0, 0, out); pe->mapped = 0; }
++    if (large_win_map(cap)) return;
++    /* drop the registry entry but keep the cap alive for the window */
++    p->pages[idx] = p->pages[p->npages - 1]; p->npages--;
++    int kept = 0;
++    for (uint64_t va = base; va < base + LARGE_PAGE_SIZE; va += 4096) {
++        if (va >= start && va < end) continue;
++        if (!vm_find_filemap(p, va)) continue;
++        word ns; if (alloc_object(8, 12, &ns)) { LOG("[disp] demote alloc fail va=%lx\n", va); break; }
++        int _was; if (win_begin(p, va, ns, &_was)) { delete_cap(ns); break; }
++        memcpy((void *)(uintptr_t)WINDOW_VA, (void *)(uintptr_t)(LARGE_WINDOW_VA + (va - base)), 4096);
++        win_end(p, va, ns, _was);
++        add_page(p, va, ns, PG_FILE);
++        if (page_map_guest(p, va, ns)) break;
++        kept++;
++    }
++    large_win_unmap(cap);
++    delete_cap(cap);
++    LOG("[disp] filemap demote pid=%d base=%lx kept=%d [%lx,%lx)\n", p->pid, base, kept, start, end);
++}
++
++/* Remove filemaps in [start,end) and unmap any materialized pages there. */
++void vm_munmap_range(struct proc *p, uint64_t start, uint64_t end)
++{
++    start &= PAGE_MASK; end = (end + 4095) & PAGE_MASK;
++    if (end <= start) return;
++    {
++        struct filemap old[MAX_FILEMAPS];
++        int no = p->nfilemaps; if (no > MAX_FILEMAPS) no = MAX_FILEMAPS;
++        memcpy(old, p->filemaps, (uint64_t)no * sizeof(old[0]));
++        p->nfilemaps = 0;
++        for (int i = 0; i < no; i++) {
++            struct filemap *r = &old[i];
++            if (r->end <= start || r->start >= end) { if (p->nfilemaps < MAX_FILEMAPS) p->filemaps[p->nfilemaps++] = *r; }
++            else {
++                if (r->start < start && p->nfilemaps < MAX_FILEMAPS) { struct filemap k = *r; k.end = start; p->filemaps[p->nfilemaps++] = k; }
++                if (r->end > end && p->nfilemaps < MAX_FILEMAPS) { struct filemap k = *r; k.start = end; k.file_off = r->file_off + (end - r->start); p->filemaps[p->nfilemaps++] = k; }
++            }
++        }
++    }
++    for (int i = p->npages - 1; i >= 0; i--) {
++        struct pageent *pe = &p->pages[i];
++        uint64_t pstart = pe->va, pend = pe->va + (uint64_t)pe->span * 4096;
++        if (pend <= start || pstart >= end) continue;
++        if (pstart >= start && pend <= end) vm_unmap_page(p, pe->va);
++        else if (pe->span > 1) vm_demote_large(p, i, start, end);
++        else vm_unmap_page(p, pe->va);
++    }
++}
++
++void vm_filemaps_clear(struct proc *p) { p->nfilemaps = 0; }
++
+ /* ---------- demand paging ---------- */
+ int vm_demand_page(struct proc *p, uint64_t addr)
+ {
+     uint64_t va = addr & PAGE_MASK;
++    struct filemap *fm = vm_find_filemap(p, va);
++    if (fm) {
++        int e = vm_map_file_page(p, va, fm);
++        if (e == 0) {
++            static int nfilefault;
++            if ((nfilefault++ & 63) == 0)
++                LOG("[disp] vmfault file pid=%d va=%lx id=%u off=%lx (n=%d)\n", p->pid, va, fm->ff_id,
++                    fm->file_off + (va - fm->start), nfilefault);
++            return 0;
++        }
++        return e;
++    }
+     if (va >= STACK_LIMIT_BOTTOM && va < STACK_TOP) {
+         int e = vm_map_page_at(p, va);
+         if (e == 0) { struct pageent *pe = find_page(p, va); if (pe) pe->kind = PG_STACK; LOG("[disp] vmfault stack-grow pid=%d addr=%lx\n", p->pid, addr); }
+@@ -1068,6 +1431,495 @@
+     return -1;
+ }
+ 
++/* ---------- generic IOPort/PCI/vspace helpers (ported from graphics base) ----------
++ * seL4 x86 invocation labels (verified against the pristine kernel debug info):
++ *   PageMap=39 PageUnmap=40 PageGetAddress=41 ASIDPoolAssign=43
++ *   IOPortControlIssue=44 IOPortIn8=45 In16=46 In32=47 Out8=48 Out16=49 Out32=50 */
++static word pci_ioport_cap;
++
++static int io_in8c(word cap, int port, int *val)
++{
++    word mrs[1] = { (word)port }; word out[4];
++    int e = invoke(cap, 45, mrs, 1, 0, 0, out);
++    if (e) return e;
++    *val = (int)(out[0] & 0xff);
++    return 0;
++}
++static int io_out8c(word cap, int port, int val)
++{
++    word mrs[2] = { (word)port, (word)val };
++    return invoke(cap, 48, mrs, 2, 0, 0, 0);
++}
++static int io_in16c(word cap, int port, uint32_t *val)
++{
++    word mrs[1] = { (word)port }; word out[4];
++    int e = invoke(cap, 46, mrs, 1, 0, 0, out);
++    if (e) return e;
++    *val = (uint32_t)(out[0] & 0xffff);
++    return 0;
++}
++static int io_out16c(word cap, int port, uint32_t val)
++{
++    word mrs[2] = { (word)port, (word)val };
++    return invoke(cap, 49, mrs, 2, 0, 0, 0);
++}
++static int io_in32c(word cap, int port, uint32_t *val)
++{
++    word mrs[1] = { (word)port }; word out[4];
++    int e = invoke(cap, 47, mrs, 1, 0, 0, out);
++    if (e) return e;
++    *val = (uint32_t)out[0];
++    return 0;
++}
++static int io_out32c(word cap, int port, uint32_t val)
++{
++    word mrs[2] = { (word)port, (word)val };
++    return invoke(cap, 50, mrs, 2, 0, 0, 0);
++}
++static int issue_ioport_range(word start, word end, word *cap_out, const char *name)
++{
++    word slot = slot_alloc();
++    word caps[1] = { ROOT_CNODE_CAP };
++    word mrs[4] = { start, end, slot, 64 };
++    word out[4];
++    int e = invoke(IOPORT_CONTROL_CAP, 44, mrs, 4, caps, 1, out);
++    LOG("[boot] IOPort issue %s [%lx,%lx] slot=%lu err=%d\n", name, start, end, slot, e);
++    if (e == 0 && cap_out) *cap_out = slot;
++    return e;
++}
++static int page_get_addr(word cap, uint64_t *out)
++{
++    word o[4];
++    int e = invoke(cap, 41 /*PageGetAddress*/, 0, 0, 0, 0, o);
++    if (e == 0 && out) *out = o[0];
++    return e;
++}
++/* PCI config via mechanism #1 on pci_ioport_cap. */
++static uint32_t pci_rd32(int dev, int fn, int reg)
++{
++    uint32_t addr = 0x80000000u | ((uint32_t)dev << 11) | ((uint32_t)fn << 8) | (uint32_t)(reg & 0xfc);
++    uint32_t v = 0xffffffffu;
++    if (io_out32c(pci_ioport_cap, 0xcf8, addr)) return v;
++    io_in32c(pci_ioport_cap, 0xcfc, &v);
++    return v;
++}
++static void pci_wr32(int dev, int fn, int reg, uint32_t val)
++{
++    uint32_t addr = 0x80000000u | ((uint32_t)dev << 11) | ((uint32_t)fn << 8) | (uint32_t)(reg & 0xfc);
++    io_out32c(pci_ioport_cap, 0xcf8, addr);
++    io_out32c(pci_ioport_cap, 0xcfc, val);
++}
++
++/* ---------- FF-FS: virtio-blk PCI legacy, read-only, userspace ----------
++ * Driver model: virtio 0.9.5 legacy PCI (I/O BAR0, queue PFN register),
++ * selected in QEMU with `-device virtio-blk-pci,disable-modern=on`
++ * (device id 0x1001). No IRQ: the driver polls the used ring. DMA frames
++ * are ordinary RAM Pages retyped from the bootinfo untyped list, mapped
++ * in the root vspace, physical addresses obtained with PageGetAddress.
++ *
++ * Queue memory: legacy QEMU derives avail = desc + 16*qsize and
++ * used = align(avail + 6 + 2*qsize, 4096). With the device-mandated
++ * qsize=256 that is desc|avail|used = 3 consecutive 4K pages (qsize<=128
++ * needs 2). ff_alloc_queue_pages() retypes pages until it observes a run
++ * of `want` physically consecutive pages and uses that run.
++ */
++#define FF_DMA_VA        0x9500000000ULL  /* 64 KiB window in root vspace  */
++#define FF_QUEUE_VA      (FF_DMA_VA + 0x0000)
++#define FF_REQ_VA        (FF_DMA_VA + 0x8000)
++#define FF_STATUS_VA     (FF_DMA_VA + 0x9000)
++#define FF_MAX_CHUNK     3584u            /* 7 sectors: hdr(16)+data in 4K */
++#define FF_MAX_ENTRIES   FF_FS_MAX_ENTRIES
++
++struct ffent {
++    uint64_t off;
++    uint64_t size;
++    uint32_t mode;
++    char path[FF_FS_NAME_MAX];
++};
++
++static word ff_ioport_cap;
++static uint32_t ff_bar_io;
++static int ff_ready;
++static uint16_t ff_qsize;
++static uint16_t ff_avail_idx;
++static uint64_t ff_capacity_sectors;
++static uint64_t ff_image_bytes;
++static int ff_entry_count;
++static struct ffent ff_entries[FF_MAX_ENTRIES];
++static unsigned char ff_index_raw[FF_MAX_ENTRIES * FF_FS_ENTRY_SIZE];
++static volatile unsigned char *ff_desc, *ff_avail, *ff_used;
++static volatile unsigned char *ff_req, *ff_status;
++static uint64_t ff_desc_pa, ff_req_pa, ff_status_pa;
++
++static int ff_map_ram_page(uint64_t va, word *slot_out, uint64_t *pa_out)
++{
++    word slot = 0;
++    int e = alloc_object(8 /*Page*/, 12, &slot);
++    if (e) { LOG("[fffs] alloc RAM page err=%d va=%lx\n", e, va); return e; }
++    uint64_t pa = 0;
++    e = page_get_addr(slot, &pa);
++    if (e) { LOG("[fffs] GetAddress err=%d slot=%lu\n", e, slot); return e; }
++    e = ensure_tables(&root_vspace_holder, va);
++    if (e) { LOG("[fffs] ensure_tables err=%d va=%lx\n", e, va); return e; }
++    word caps[1] = { ROOT_VSPACE_CAP };
++    word mrs[3] = { va, 15, 0 };
++    word out[4];
++    e = invoke(slot, 39 /*PageMap*/, mrs, 3, caps, 1, out);
++    if (e) { LOG("[fffs] PageMap err=%d va=%lx pa=%lx\n", e, va, pa); return e; }
++    if (slot_out) *slot_out = slot;
++    if (pa_out) *pa_out = pa;
++    return 0;
++}
++
++static void ff_zero_page(uint64_t va)
++{
++    volatile unsigned char *p = (volatile unsigned char *)(uintptr_t)va;
++    for (int i = 0; i < 4096; i++) p[i] = 0;
++}
++
++static int ff_io_in8(uint32_t off, int *v)  { return io_in8c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out8(uint32_t off, int v)  { return io_out8c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_in16(uint32_t off, uint32_t *v) { return io_in16c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out16(uint32_t off, uint32_t v) { return io_out16c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_in32(uint32_t off, uint32_t *v) { return io_in32c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out32(uint32_t off, uint32_t v) { return io_out32c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++
++/* Locate the transitional virtio-blk device. Modern-only devices
++ * (0x1042 / memory BAR0) are reported explicitly: this driver is legacy
++ * on purpose, see README. */
++static int ff_pci_find(int *dev_out, int *fn_out, uint32_t *bar0_out)
++{
++    int modern_dev = -1, modern_fn = -1;
++    uint32_t modern_bar = 0;
++    for (int dev = 0; dev < 32; dev++) {
++        for (int fn = 0; fn < 8; fn++) {
++            uint32_t id = pci_rd32(dev, fn, 0x00);
++            uint16_t vendor = (uint16_t)id, device = (uint16_t)(id >> 16);
++            if (vendor != 0x1af4) continue;
++            if (device != 0x1001 && device != 0x1042) continue;
++            uint32_t bar0 = pci_rd32(dev, fn, 0x10);
++            uint32_t cls = pci_rd32(dev, fn, 0x08);
++            LOG("[fffs] PCI %02x:%02x vendor=%04x device=%04x class=%06x BAR0=%08x\n",
++                dev, fn, vendor, device, cls >> 8, bar0);
++            if (device == 0x1001 && (bar0 & 1)) {
++                *dev_out = dev; *fn_out = fn; *bar0_out = bar0; return 0;
++            }
++            if (device == 0x1042 || !(bar0 & 1)) {
++                modern_dev = dev; modern_fn = fn; modern_bar = bar0;
++            }
++        }
++    }
++    if (modern_dev >= 0) {
++        LOG("[fffs] BLOCKED: modern-only virtio-blk %02x:%02x.%d BAR0=%08x; this driver implements legacy "
++            "(use -device virtio-blk-pci,disable-modern=on)\n", modern_dev, modern_fn, modern_bar);
++    } else {
++        LOG("[fffs] BLOCKED: no virtio-blk PCI device (vendor 1af4 device 1001) found\n");
++    }
++    return -1;
++}
++
++/* Retype pages until a run of `want` physically consecutive pages is
++ * observed. Legacy virtio derives avail/used from the descriptor page
++ * address, so physical contiguity of the whole ring area is mandatory.
++ * Fills slots/pas/vas[0..want-1]; earlier pages of the run are leaked
++ * (documented: at most 16 pages are retyped here). */
++static int ff_alloc_queue_pages(int want, word *slots, uint64_t *pas, uint64_t *vas)
++{
++    uint64_t rpa[16], rva[16];
++    word rsl[16];
++    int n = 0, run = 0;
++    for (int i = 0; i < 16; i++) {
++        uint64_t va = FF_QUEUE_VA + (uint64_t)i * 0x1000;
++        int e = ff_map_ram_page(va, &rsl[n], &rpa[n]);
++        if (e) return e;
++        rva[n] = va; n++;
++        if (n >= 2 && rpa[n - 1] == rpa[n - 2] + 4096) run++; else run = 1;
++        if (run >= want) {
++            int base = n - want;
++            for (int k = 0; k < want; k++) {
++                slots[k] = rsl[base + k]; pas[k] = rpa[base + k]; vas[k] = rva[base + k];
++            }
++            if (base > 0) LOG("[fffs] queue run found after %d pages (earlier %d leaked)\n", n, base);
++            return 0;
++        }
++    }
++    LOG("[fffs] BLOCKED: no physically contiguous run of %d pages after 16 allocations\n", want);
++    return -2;
++}
++
++static int ff_virtio_read(uint64_t sector, uint32_t nsec)
++{
++    if (!ff_ready) return -1;
++    if (nsec == 0 || nsec > 7) return -2;
++    if (sector + nsec > ff_capacity_sectors) {
++        LOG("[fffs] read past capacity sector=%lu nsec=%u cap=%lu\n", sector, nsec, ff_capacity_sectors);
++        return -3;
++    }
++    uint32_t len = nsec * 512u;
++
++    *(volatile uint32_t *)(ff_req + 0) = 0; /* VIRTIO_BLK_T_IN */
++    *(volatile uint32_t *)(ff_req + 4) = 0; /* ioprio */
++    *(volatile uint64_t *)(ff_req + 8) = sector;
++    *ff_status = 0xff;
++
++    volatile unsigned char *d0 = ff_desc + 0;
++    volatile unsigned char *d1 = ff_desc + 16;
++    volatile unsigned char *d2 = ff_desc + 32;
++    *(volatile uint64_t *)(d0 + 0) = ff_req_pa;
++    *(volatile uint32_t *)(d0 + 8) = 16;
++    *(volatile uint16_t *)(d0 + 12) = 1; /* NEXT */
++    *(volatile uint16_t *)(d0 + 14) = 1;
++    *(volatile uint64_t *)(d1 + 0) = ff_req_pa + 16;
++    *(volatile uint32_t *)(d1 + 8) = len;
++    *(volatile uint16_t *)(d1 + 12) = 3; /* NEXT|WRITE */
++    *(volatile uint16_t *)(d1 + 14) = 2;
++    *(volatile uint64_t *)(d2 + 0) = ff_status_pa;
++    *(volatile uint32_t *)(d2 + 8) = 1;
++    *(volatile uint16_t *)(d2 + 12) = 2; /* WRITE */
++    *(volatile uint16_t *)(d2 + 14) = 0;
++
++    uint16_t slot = (uint16_t)(ff_avail_idx % ff_qsize);
++    *(volatile uint16_t *)(ff_avail + 4 + (size_t)slot * 2) = 0; /* desc 0 */
++    __sync_synchronize();
++    ff_avail_idx++;
++    *(volatile uint16_t *)(ff_avail + 2) = ff_avail_idx;
++    __sync_synchronize();
++    ff_io_out16(0x10, 0); /* notify queue 0 */
++
++    uint16_t want = ff_avail_idx;
++    int done = 0;
++    for (long spin = 0; spin < 20000000L; spin++) {
++        __sync_synchronize();
++        uint16_t uidx = *(volatile uint16_t *)(ff_used + 2);
++        if (uidx == want) { done = 1; break; }
++        if ((spin & 0xffff) == 0) plat_yield();
++    }
++    int isr = 0;
++    ff_io_in8(0x13, &isr); /* read-to-clear ISR */
++    if (!done) {
++        uint32_t st = 0; int sr = 0;
++        ff_io_in8(0x12, (int *)&st);
++        LOG("[fffs] virtio TIMEOUT sector=%lu nsec=%u used_idx=%u want=%u status=%02x isr=%02x\n",
++            sector, nsec, *(volatile uint16_t *)(ff_used + 2), want, st, isr);
++        return -4;
++    }
++    if (*ff_status != 0) {
++        LOG("[fffs] virtio request error sector=%lu nsec=%u status=%02x\n", sector, nsec, *ff_status);
++        return -5;
++    }
++    return 0;
++}
++
++/* Read arbitrary image bytes through a 4 KiB DMA page (memcpy out). */
++static int ff_disk_read(uint64_t off, void *buf, uint32_t len)
++{
++    unsigned char *p = (unsigned char *)buf;
++    volatile unsigned char *data = ff_req + 16;
++    while (len) {
++        uint64_t sector = off >> 9;
++        uint32_t secoff = (uint32_t)(off & 511);
++        if (secoff == 0 && len >= 512) {
++            uint32_t nsec = len >> 9;
++            if (nsec > 7) nsec = 7;
++            if (ff_virtio_read(sector, nsec)) return -1;
++            uint32_t n = nsec << 9;
++            for (uint32_t i = 0; i < n; i++) p[i] = data[i];
++            p += n; off += n; len -= n;
++        } else {
++            if (ff_virtio_read(sector, 1)) return -1;
++            uint32_t n = 512 - secoff;
++            if (n > len) n = len;
++            for (uint32_t i = 0; i < n; i++) p[i] = data[secoff + i];
++            p += n; off += n; len -= n;
++        }
++    }
++    return 0;
++}
++
++static int ff_load_index(void)
++{
++    struct ff_fs_header h;
++    if (ff_disk_read(0, &h, sizeof(h))) { LOG("[fffs] BLOCKED: cannot read image header\n"); return -1; }
++    char mg[9];
++    for (int i = 0; i < 8; i++) mg[i] = h.magic[i];
++    mg[8] = 0;
++    if (memcmp(h.magic, FF_FS_MAGIC, FF_FS_MAGIC_LEN)) {
++        LOG("[fffs] BLOCKED: bad magic %s\n", mg); return -2;
++    }
++    LOG("[fffs] image header magic=%s version=%u entry_size=%u count=%u flags=%x index_off=%lu data_off=%lu size=%lu\n",
++        mg, h.version, h.entry_size, h.count, h.flags, h.index_offset, h.data_offset, h.image_size);
++    if (h.version != FF_FS_VERSION || h.entry_size != FF_FS_ENTRY_SIZE) {
++        LOG("[fffs] BLOCKED: unsupported version/entry_size\n"); return -3;
++    }
++    if (h.count == 0 || h.count > FF_MAX_ENTRIES) {
++        LOG("[fffs] BLOCKED: count %u outside 1..%d\n", h.count, FF_MAX_ENTRIES); return -4;
++    }
++    if (h.image_size > ff_capacity_sectors * 512ULL) {
++        LOG("[fffs] BLOCKED: header image_size=%lu > disk capacity=%lu\n",
++            h.image_size, ff_capacity_sectors * 512ULL); return -5;
++    }
++    uint32_t isz = h.count * FF_FS_ENTRY_SIZE;
++    if (h.index_offset > h.image_size || isz > h.image_size - h.index_offset) {
++        LOG("[fffs] BLOCKED: index [%lu,+%u) outside image %lu\n", h.index_offset, isz, h.image_size);
++        return -6;
++    }
++    if (ff_disk_read(h.index_offset, ff_index_raw, isz)) {
++        LOG("[fffs] BLOCKED: cannot read index (%u bytes)\n", isz); return -7;
++    }
++    ff_image_bytes = h.image_size;
++    ff_entry_count = 0;
++    uint64_t total = 0;
++    for (uint32_t i = 0; i < h.count; i++) {
++        struct ff_fs_entry *e = (struct ff_fs_entry *)(void *)(ff_index_raw + (size_t)i * FF_FS_ENTRY_SIZE);
++        if (e->type != FF_FS_TYPE_FILE) {
++            LOG("[fffs] warn: entry %u type=%u skipped\n", i, e->type); continue;
++        }
++        int nul = 0;
++        for (uint32_t k = 0; k < FF_FS_PATH_MAX; k++) if (e->path[k] == 0) { nul = 1; break; }
++        if (!nul) { LOG("[fffs] warn: entry %u unterminated path skipped\n", i); continue; }
++        if (e->offset > ff_image_bytes || e->size > ff_image_bytes - e->offset) {
++            LOG("[fffs] warn: entry %u %s bad range off=%lu size=%lu\n", i, e->path, e->offset, e->size);
++            continue;
++        }
++        const char *path = e->path;
++        while (*path == '/') path++;
++        uint64_t plen = strlen(path);
++        if (!plen || plen >= FF_FS_NAME_MAX) {
++            LOG("[fffs] warn: entry %u path len %lu unsupported, skipped\n", i, plen); continue;
++        }
++        if (ff_entry_count >= FF_MAX_ENTRIES) break;
++        struct ffent *fe = &ff_entries[ff_entry_count];
++        fe->off = e->offset;
++        fe->size = e->size;
++        fe->mode = e->mode & 0777u;
++        for (uint64_t k = 0; k <= plen; k++) fe->path[k] = path[k];
++        ff_entry_count++;
++        total += e->size;
++    }
++    LOG("[fffs] index parsed: %d/%u files, %lu payload bytes\n", ff_entry_count, h.count, total);
++    for (int i = 0; i < ff_entry_count && i < 6; i++)
++        LOG("[fffs] entry[%d] %s off=%lu size=%lu mode=%x\n", i, ff_entries[i].path,
++            ff_entries[i].off, ff_entries[i].size, ff_entries[i].mode);
++    return 0;
++}
++
++static int ff_hw_init(void)
++{
++    int dev = -1, fn = -1;
++    uint32_t bar0 = 0;
++    if (ff_pci_find(&dev, &fn, &bar0)) return -1;
++    uint32_t cmd = pci_rd32(dev, fn, 0x04);
++    pci_wr32(dev, fn, 0x04, (cmd & 0xffff0000u) | ((cmd & 0xffffu) | 0x7u)); /* IO|MEM|BME */
++    LOG("[fffs] PCI cmd before=%08x after=%08x\n", cmd, pci_rd32(dev, fn, 0x04));
++    ff_bar_io = bar0 & ~3u;
++    int e = issue_ioport_range(ff_bar_io, ff_bar_io + 0x3f, &ff_ioport_cap, "fffs-virtio-blk");
++    if (e) { LOG("[fffs] BLOCKED: IOPort issue [%x,%x] err=%d\n", ff_bar_io, ff_bar_io + 0x3f, e); return -2; }
++
++    /* reset */
++    ff_io_out8(0x12, 0);
++    int st = -1;
++    for (int i = 0; i < 1000000; i++) {
++        st = -1; ff_io_in8(0x12, &st);
++        if (st == 0) break;
++        if ((i & 0x3fff) == 0) plat_yield();
++    }
++    LOG("[fffs] status after reset=%d (want 0)\n", st);
++    ff_io_out8(0x12, 1); /* ACK */
++    ff_io_out8(0x12, 3); /* ACK|DRIVER */
++
++    uint32_t feat0 = 0, feat1 = 0;
++    ff_io_in32(0x00, &feat0);
++    ff_io_in32(0x04, &feat1);
++    LOG("[fffs] device features lo=%08x hi=%08x (guest offers 0)\n", feat0, feat1);
++    ff_io_out32(0x04, 0); /* guest features */
++
++    ff_io_out16(0x0e, 0); /* queue select 0 */
++    uint32_t qsz = 0;
++    ff_io_in16(0x0c, &qsz);
++    LOG("[fffs] queue0 device size=%u (legacy: read-only)\n", qsz);
++    if (qsz < 2) { LOG("[fffs] BLOCKED: queue size %u\n", qsz); return -3; }
++    /* Legacy QueueNum is device-determined; do NOT try to shrink it:
++     * the ring layout below depends on the real qsize. */
++    ff_qsize = (uint16_t)qsz;
++
++    uint32_t avail_off = (uint32_t)ff_qsize * 16u;
++    uint32_t used_off = (avail_off + 6u + 2u * (uint32_t)ff_qsize + 4095u) & ~4095u;
++    int qpages = (int)(used_off / 4096u) + 1;
++    word qslots[8]; uint64_t qpas[8], qvas[8];
++    if (qpages > 8) { LOG("[fffs] BLOCKED: qsize %u needs %d pages\n", ff_qsize, qpages); return -3; }
++    e = ff_alloc_queue_pages(qpages, qslots, qpas, qvas);
++    if (e) return e;
++    ff_desc_pa = qpas[0];
++    ff_desc = (volatile unsigned char *)(uintptr_t)qvas[0];
++    ff_avail = (volatile unsigned char *)(uintptr_t)(qvas[0] + avail_off);
++    ff_used = (volatile unsigned char *)(uintptr_t)(qvas[0] + used_off);
++    LOG("[fffs] queue qsize=%u pages=%d desc pa=%lx va=%lx avail_off=%u used_off=%u used pa=%lx va=%lx\n",
++        ff_qsize, qpages, qpas[0], qvas[0], avail_off, used_off,
++        qpas[0] + used_off, qvas[0] + used_off);
++    for (int i = 0; i < qpages; i++) ff_zero_page(qvas[i]);
++
++    word sr = 0, ss = 0;
++    e = ff_map_ram_page(FF_REQ_VA, &sr, &ff_req_pa); if (e) return e;
++    e = ff_map_ram_page(FF_STATUS_VA, &ss, &ff_status_pa); if (e) return e;
++    ff_req = (volatile unsigned char *)(uintptr_t)FF_REQ_VA;
++    ff_status = (volatile unsigned char *)(uintptr_t)FF_STATUS_VA;
++    ff_zero_page(FF_REQ_VA);
++    ff_zero_page(FF_STATUS_VA);
++    LOG("[fffs] dma req_pa=%lx status_pa=%lx\n", ff_req_pa, ff_status_pa);
++
++    ff_io_out32(0x08, (uint32_t)(ff_desc_pa >> 12)); /* legacy queue PFN */
++    ff_io_out8(0x12, 7); /* ACK|DRIVER|DRIVER_OK */
++    int st2 = -1; ff_io_in8(0x12, &st2);
++    LOG("[fffs] status after DRIVER_OK=%02x\n", st2);
++
++    uint32_t cap_lo = 0, cap_hi = 0;
++    ff_io_in32(0x14, &cap_lo);
++    ff_io_in32(0x18, &cap_hi);
++    ff_capacity_sectors = ((uint64_t)cap_hi << 32) | cap_lo;
++    LOG("[fffs] capacity sectors=%lu bytes=%lu\n", ff_capacity_sectors, ff_capacity_sectors * 512ULL);
++    if (!ff_capacity_sectors) { LOG("[fffs] BLOCKED: zero capacity\n"); return -4; }
++
++    ff_ready = 1;
++    if (ff_load_index()) { ff_ready = 0; return -5; }
++    LOG("[fffs] READY (legacy virtio-blk, polling, read-only) entries=%d image=%lu bytes\n",
++        ff_entry_count, ff_image_bytes);
++    return 0;
++}
++
++static void ff_probe_boot(void)
++{
++    LOG("[fffs] === probe start (virtio-blk legacy read-only) ===\n");
++    if (!pci_ioport_cap) { LOG("[fffs] BLOCKED: no PCI config IOPort cap\n"); return; }
++    int e = ff_hw_init();
++    if (e) LOG("[fffs] init FAILED err=%d (FF-FS unavailable; guest test will report)\n", e);
++}
++
++/* ---- API used by the syscall core (syscall_core.c) ---- */
++int ff_fs_count(void) { return ff_ready ? ff_entry_count : 0; }
++
++int ff_fs_entry(int i, const char **path_out, uint64_t *size_out, uint32_t *mode_out)
++{
++    if (!ff_ready || i < 0 || i >= ff_entry_count) return -1;
++    if (path_out) *path_out = ff_entries[i].path;
++    if (size_out) *size_out = ff_entries[i].size;
++    if (mode_out) *mode_out = ff_entries[i].mode;
++    return 0;
++}
++
++int ff_fs_pread(uint32_t id, uint64_t off, void *buf, uint32_t len)
++{
++    if (!ff_ready || id >= (uint32_t)ff_entry_count) return -1;
++    struct ffent *e = &ff_entries[id];
++    if (off >= e->size) return 0;
++    uint64_t n = len;
++    if (n > e->size - off) n = e->size - off;
++    if (n == 0) return 0;
++    if (ff_disk_read(e->off + off, buf, (uint32_t)n)) return -1;
++    return (int)n;
++}
++
++int ff_fs_ready(void) { return ff_ready; }
++
+ /* ---------- boot / main loop ---------- */
+ static void *find_bootinfo(uint64_t init_rsp)
+ {
+@@ -1189,6 +2041,10 @@
+             LOG("[boot] serial COM1 ready (IOPort)\n");
+         }
+     }
++    /* PCI config IOPort cap + FF-FS disk (virtio-blk legacy) before core_init,
++       so the file index is registered into the ramfs namespace. */
++    issue_ioport_range(0xcf8, 0xcff, &pci_ioport_cap, "pci-cfg");
++    ff_probe_boot();
+     core_init();
+     /* pin priorities: root dispatcher highest, guests below (reply-cap race) */
+     {
+@@ -1290,6 +2146,13 @@
+             reply0();
+         } else if (label == 5) { /* VMFault (tag 5 in this kernel) */
+             uint64_t ip = mr[0], addr = mr[1], prefetch = mr[2];
++            if (vm_is_filemap(p, addr)) {
++                /* file-backed demand: keep the log compact (one page per fault) */
++                int fe = vm_demand_page(p, addr);
++                if (fe == 0) { reply0(); continue; }
++                LOG("[disp] VMFault file-demand FAILED pid=%d ip=%lx addr=%lx err=%d npages=%d\n",
++                    p->pid, ip, addr, fe, p->npages);
++            }
+             LOG("[disp] VMFault pid=%d ip=%lx addr=%lx prefetch=%lu fsr=%lx regmr=[%lx %lx %lx %lx] buf=[%lx %lx %lx %lx %lx %lx %lx %lx] exe=%s\n", p->pid, ip, addr, prefetch, mr[3], regmr[0], regmr[1], regmr[2], regmr[3], mr[0], mr[1], mr[2], mr[3], mr[4], mr[5], mr[6], mr[7], p->exe_path);
+             { uint64_t ctx[20]; int re = tcb_read_regs(p->tcb_cap, ctx, 20);
+               LOG("[disp] VMFault TCBread err=%d rip=%lx rsp=%lx rax=%lx rbx=%lx rcx=%lx rdx=%lx rsi=%lx rdi=%lx rbp=%lx r8=%lx r9=%lx r10=%lx fs=%lx\n", re, ctx[0], ctx[1], ctx[3], ctx[4], ctx[5], ctx[6], ctx[7], ctx[8], ctx[9], ctx[10], ctx[11], ctx[12], ctx[18]);
+diff -ruN a/src/syscall_core.c b/src/syscall_core.c
+--- a/src/syscall_core.c	2026-12-12 11:54:34.252419940 -0300
++++ b/src/syscall_core.c	2026-12-12 16:39:59.190416638 -0300
+@@ -32,6 +32,8 @@
+ 
+ #include "syscall_names.h"
+ 
++#include "ff_fs.h"
++
+ 
+ 
+ /* errno (Linux x86_64) */
+@@ -214,6 +216,126 @@
+ 
+ 
+ 
++/* FF-FS: files served from the virtio-blk image. The root task parses
++
++ * the image index before core_init(); here we materialize one static
++
++ * ramnode per file so open/stat/lseek/read reuse the normal paths.
++
++ * Regular-file reads are redirected to ff_fs_pread() when ff_id != 0. */
++
++#define FF_NODE_MAX FF_FS_MAX_ENTRIES
++
++static struct ramnode ff_ramnodes[FF_NODE_MAX];
++
++static char ff_ramnode_paths[FF_NODE_MAX][FF_FS_NAME_MAX];
++
++static int ff_ramnode_count;
++
++static int ff_have_path(const char *path)
++
++{
++
++    for (unsigned i = 0; i < ramfs_nodes_count; i++)
++
++        if (!xs_strcmp(ramfs_nodes[i].path, path)) return 1;
++
++    for (int i = 0; i < ff_ramnode_count; i++)
++
++        if (!xs_strcmp(ff_ramnodes[i].path, path)) return 1;
++
++    return 0;
++
++}
++
++static void ff_add_node(const char *path, uint32_t type, uint64_t size,
++
++                        uint32_t mode, uint32_t ff_id)
++
++{
++
++    if (ff_ramnode_count >= FF_NODE_MAX) return;
++
++    struct ramnode *nd = &ff_ramnodes[ff_ramnode_count];
++
++    xs_strncpy(ff_ramnode_paths[ff_ramnode_count], path, FF_FS_NAME_MAX - 1);
++
++    ff_ramnode_paths[ff_ramnode_count][FF_FS_NAME_MAX - 1] = 0;
++
++    nd->path = ff_ramnode_paths[ff_ramnode_count];
++
++    nd->type = type;
++
++    nd->data = 0;                 /* not embedded */
++
++    nd->len = (uint32_t)size;
++
++    nd->target = "";
++
++    nd->maj = nd->minor = 0;
++
++    nd->mode = mode & 0777u;
++
++    nd->ino = 300000 + (uint64_t)ff_ramnode_count;
++
++    nd->ff_id = ff_id;            /* 0 for synthesized dirs */
++
++    ff_ramnode_count++;
++
++}
++
++static void ff_register_nodes(void)
++
++{
++
++    ff_ramnode_count = 0;
++
++    int n = ff_fs_count();
++
++    if (n < 0) n = 0;
++
++    if (n > FF_NODE_MAX) n = FF_NODE_MAX;
++
++    for (int i = 0; i < n; i++) {
++
++        const char *p = 0; uint64_t sz = 0; uint32_t mode = 0;
++
++        if (ff_fs_entry(i, &p, &sz, &mode)) continue;
++
++        if (!p || xs_strlen(p) >= FF_FS_NAME_MAX) continue;
++
++        if (sz > 0xffffffffULL) continue; /* ramnode.len is u32 */
++
++        /* the image carries files only: synthesize missing parent dirs */
++
++        char pfx[FF_FS_NAME_MAX];
++
++        uint64_t plen = xs_strlen(p);
++
++        for (uint64_t k = 1; k < plen && k < FF_FS_NAME_MAX; k++) {
++
++            if (p[k] != '/') continue;
++
++            for (uint64_t j = 0; j < k; j++) pfx[j] = p[j];
++
++            pfx[k] = 0;
++
++            if (!ff_have_path(pfx)) ff_add_node(pfx, NODE_DIR, 0, 0755, 0);
++
++        }
++
++        ff_add_node(p, NODE_FILE, sz, mode, (uint32_t)i + 1); /* 1-based ff id */
++
++    }
++
++    plat_log("[core] ff nodes=%d (disk-backed files + synthesized dirs, no embedded arrays)\n",
++
++             ff_ramnode_count);
++
++}
++
++
++
+ static int node_lookup_raw(const char *path_nolead, const struct ramnode **node_out, struct dynnode **dyn_out)
+ 
+ {
+@@ -222,6 +344,10 @@
+ 
+         if (!xs_strcmp(ramfs_nodes[i].path, path_nolead)) { *node_out = &ramfs_nodes[i]; *dyn_out = 0; return 0; }
+ 
++    for (int i = 0; i < ff_ramnode_count; i++)
++
++        if (!xs_strcmp(ff_ramnodes[i].path, path_nolead)) { *node_out = &ff_ramnodes[i]; *dyn_out = 0; return 0; }
++
+     for (int i = 0; i < MAX_DYN_NODES; i++)
+ 
+         if (dyn_nodes[i].used && !xs_strcmp(dyn_nodes[i].path, path_nolead)) { *node_out = 0; *dyn_out = &dyn_nodes[i]; return 0; }
+@@ -680,6 +806,8 @@
+ 
+     dyn_pool_used = 0;
+ 
++    ff_register_nodes();
++
+     plat_log("[core] ramfs nodes=%u dyn=%d openfiles=%d\n", ramfs_nodes_count, MAX_DYN_NODES, MAX_OPENFILES);
+ 
+ }
+@@ -816,6 +944,30 @@
+ 
+     case FD_REG: {
+ 
++        if (of->node && of->node->ff_id) {
++
++            /* FF-FS disk-backed regular file (no embedded data). */
++
++            uint64_t total = of->node->len;
++
++            if (of->pos >= total) return 0;
++
++            uint64_t avail = total - of->pos;
++
++            uint64_t n = len < avail ? len : avail;
++
++            if (!n) return 0;
++
++            int r = ff_fs_pread(of->node->ff_id - 1, of->pos, buf, (uint32_t)n);
++
++            if (r < 0) { *err_out = -ERR_IO; return -1; }
++
++            of->pos += (uint64_t)r;
++
++            return r;
++
++        }
++
+         const unsigned char *data = node_data_of(of->node, of->dyn);
+ 
+         uint64_t total = node_len_of(of->node, of->dyn);
+@@ -1528,6 +1680,29 @@
+ 
+         int anon = (a4 & 0x20) != 0;
+ 
++        int fd = (int)a5;
++
++        /* FF-FS disk-backed file: register a lazy range; frames are
++           allocated on the first guest fault (file-backed demand). */
++
++        if (!anon && fd >= 0) {
++
++            struct openfile *ofd = fd_get(p, fd);
++
++            if (ofd && ofd->kind == FD_REG && ofd->node && ofd->node->ff_id) {
++
++                uint64_t out = 0;
++
++                int e = vm_mmap_file(p, addr, plen, a4, ofd->node->ff_id - 1, off, &out);
++
++                if (e) return e;
++
++                return (long)out;
++
++            }
++
++        }
++
+         uint64_t use;
+ 
+         if (fixed) {
+@@ -1536,7 +1711,7 @@
+ 
+             use = addr;
+ 
+-            for (uint64_t va = use; va < use + plen; va += 4096) vm_unmap_page(p, va);
++            vm_munmap_range(p, use, use + plen);
+ 
+         } else {
+ 
+@@ -1548,17 +1723,17 @@
+ 
+         }
+ 
+-        int fd = (int)a5;
+-
+         if (anon || fd < 0) {
+ 
+-            int err = 0;
++            /* anonymous: pages are zero-filled on demand (vm_demand_page
+ 
+-            for (uint64_t va = use; va < use + plen; va += 4096) { err = vm_map_page_at(p, va); if (err) break; struct pageent *pe = 0; (void)pe; }
++               maps them when the guest faults); avoiding an eager loop
+ 
+-            if (err) return -ERR_NOMEM;
++               keeps frame/cap use proportional to what is touched. */
+ 
+-            /* mark kind via demand: set in registry search in root? kind set by vm_map_page_at=ZERO; ok */
++            if (plen >= 0x100000)
++
++                plat_log("[disp] anon mmap pid=%d use=%lx plen=%lx flags=%lx\n", p->pid, use, plen, a4);
+ 
+             return (long)use;
+ 
+@@ -1574,8 +1749,16 @@
+ 
+         if (!data) return -ERR_NODEV;
+ 
++        plat_log("[mmap] pid=%d %s addr=%lx len=%lx off=%lx flags=%lx -> %lx\n", p->pid,
++                 of->node ? of->node->path : (of->dyn ? of->dyn->path : "?"),
++                 addr, plen, off, a4, use);
++
++        int nover = 0;
++
+         for (uint64_t va = use; va < use + plen; va += 4096) {
+ 
++            if (vm_page_exists(p, va)) nover++;
++
+             int err = vm_map_page_at(p, va); if (err) return -ERR_NOMEM;
+ 
+             uint64_t foff = off + (va - use);
+@@ -1588,6 +1771,8 @@
+ 
+         }
+ 
++        if (nover) plat_log("[mmap] pid=%d %s OVERLAP pages=%d\n", p->pid, of->node ? of->node->path : "?", nover);
++
+         return (long)use;
+ 
+     }
+@@ -1606,7 +1791,7 @@
+ 
+         uint64_t len = (a2 + 4095) & PAGE_MASK;
+ 
+-        for (uint64_t va = a1; va < a1 + len; va += 4096) vm_unmap_page(p, va);
++        vm_munmap_range(p, a1, a1 + len);
+ 
+         return 0;
+ 
+@@ -3384,6 +3569,17 @@
+ 
+             if (gmem_read(p, uaddr, &cur, 4) != 4) return -ERR_FAULT;
+ 
++            { static int nfw[MAX_PROC]; int pi = p->pid & (MAX_PROC-1);
++              if (nfw[pi] < 8) { nfw[pi]++;
++                uint64_t own = 0; gmem_read(p, uaddr + 8, &own, 8);
++                unsigned char dbg[64]; xs_memset(dbg, 0, sizeof(dbg));
++                gmem_read(p, uaddr - 16, dbg, sizeof(dbg));
++                plat_log("[futex] pid=%d uaddr=%lx cur=%x val=%x op=%x owner=%lx fs=%lx\n",
++                         p->pid, uaddr, cur, val, op, own, p->fs_base);
++                plat_log("[futex] dump %lx:", uaddr - 16);
++                for (int di = 0; di < 64; di++) plat_log(" %02x", dbg[di]);
++                plat_log("\n"); } }
++
+             if (cur != val) return -ERR_AGAIN;
+ 
+             plat_yield();
+diff -ruN a/src/syscall_core.h b/src/syscall_core.h
+--- a/src/syscall_core.h	2026-12-12 11:54:34.252580699 -0300
++++ b/src/syscall_core.h	2026-12-12 15:16:24.024713058 -0300
+@@ -10,15 +10,29 @@
+ 
+ #define MAX_PROC   12
+ #define MAX_FD     64
+-#define MAX_PAGES  8192
++/* File-backed mmap keeps one registry entry per *resident* guest page;
++   the real cap is the root CNode free-slot budget (~4k), so this is
++   headroom, not a working-set target. 24 B/entry: 393 KiB per proc. */
++#define MAX_PAGES  16384
+ #define PAGE_SIZE  4096ULL
+ #define PAGE_MASK  (~(PAGE_SIZE - 1))
++#define LARGE_PAGE_SIZE (2ULL * 1024 * 1024)
+ #define WINDOW_VA 0x8000100000ULL /* PML4 idx1: root image PDPT occupies idx0 */
++/* 2 MiB-aligned scratch window in root vspace for LargePage frames
++   (filling from disk, copying, demoting). PML4 idx1, disjoint from
++   WINDOW_VA and from the FF-FS DMA window at 0x9500000000. */
++#define LARGE_WINDOW_VA 0x9400000000ULL
+ #define IPC_VA    0x60000000ULL
+ #define STACK_TOP 0x28000000ULL
+ #define STACK_LIMIT_BOTTOM (STACK_TOP - 8ULL * 1024 * 1024)
++/* Firefox closure: libxul.so alone is 184 MiB of VA; ld.so reserves the
++   whole span of each ET_DYN before mapping segments, so the region must
++   hold the full 370 MiB closure (plus alignment). 1 GiB from 0x30000000
++   avoids the fixed stack (ends 0x28000000) and dyn arena (<0x20000000);
++   it lives in the guest address space, not the root vspace. */
+ #define MMAP_REGION_LOW  0x30000000ULL
+-#define MMAP_REGION_HIGH 0x38000000ULL
++#define MMAP_REGION_HIGH 0x70000000ULL
++#define MAX_FILEMAPS 2048
+ 
+ enum node_type { NODE_DIR = 0, NODE_FILE = 1, NODE_SYMLINK = 2, NODE_DEV = 3 };
+ enum fd_kind { FD_NONE = 0, FD_REG, FD_DIR, FD_SYMLINK, FD_SERIAL_IN, FD_SERIAL_OUT,
+@@ -33,6 +47,7 @@
+     uint32_t maj, minor;
+     uint32_t mode;             /* permission bits only */
+     uint64_t ino;
++    uint32_t ff_id;            /* 0 = not FF-FS; else FF entry index + 1 */
+ };
+ 
+ #define MAX_DYN_NODES 96
+@@ -80,10 +95,22 @@
+     uint32_t frame_cap; /* root CSpace slot of frame */
+     uint32_t kind;      /* PG_* below */
+     uint32_t mapped;    /* currently mapped in guest vspace */
++    uint32_t span;      /* pages covered by this frame: 1 (Page) or 512 (LargePage) */
+ };
+-enum { PG_FREE = 0, PG_ELF = 1, PG_STACK = 2, PG_HEAP = 3, PG_MMAP = 4, PG_IPC = 5, PG_ZERO = 6 };
++enum { PG_FREE = 0, PG_ELF = 1, PG_STACK = 2, PG_HEAP = 3, PG_MMAP = 4, PG_IPC = 5, PG_ZERO = 6, PG_FILE = 7 };
+ 
+-#define MAX_PTCACHE 256
++/* File-backed mmap range: [start,end) guest VA backed by FF-FS file ff_id
++ * at image offset file_off + (va - start). Ranges are mutually disjoint
++ * (a new mapping trims/splits older ones); pages are faulted in on demand
++ * so ld.so can reserve 184 MiB for libxul without materializing it. */
++struct filemap {
++    uint64_t start, end;
++    uint64_t file_off;
++    uint32_t ff_id;      /* 0-based FF entry */
++    uint32_t flags;      /* mmap flags (for logging) */
++};
++
++#define MAX_PTCACHE 1024
+ struct ptcache {
+     uint64_t key;       /* level*2^40 | index fields packed: see vm code */
+     uint32_t cap;
+@@ -108,6 +135,8 @@
+     int nptcache;
+     struct pageent pages[MAX_PAGES];
+     int npages;
++    struct filemap filemaps[MAX_FILEMAPS];
++    int nfilemaps;
+     /* address space layout */
+     uint64_t brk_base, brk_cur;
+     uint64_t mmap_cursor;
+@@ -147,6 +176,11 @@
+ uint64_t gmem_read_str(struct proc *p, uint64_t addr, char *buf, uint64_t maxlen); /* len or (uint64_t)-1 */
+ int  vm_map_zero_page(struct proc *p, uint64_t va_page);
+ int  vm_map_page_at(struct proc *p, uint64_t va_page);              /* alloc zero frame, map */
++int  vm_mmap_file(struct proc *p, uint64_t addr, uint64_t plen, uint32_t flags,
++                  uint32_t ff_id, uint64_t off, uint64_t *out);
++void vm_munmap_range(struct proc *p, uint64_t start, uint64_t end);
++int  vm_is_filemap(struct proc *p, uint64_t va);
++void vm_filemaps_clear(struct proc *p);
+ int  vm_unmap_page(struct proc *p, uint64_t va_page);
+ int  vm_page_exists(struct proc *p, uint64_t va_page);
+ int  vm_copy_page(struct proc *dst, uint64_t dva, struct proc *src, uint64_t sva); /* alloc+copy */

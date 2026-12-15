@@ -1,0 +1,25 @@
+# ff-connect hashes  (2026-12-15T02:47Z)
+
+## kernel (pristine, untouched)
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+
+## base + delivered patch
+1ba330f890ed40e1ff7c8173917a9b8d919f650966b800ab91143b87dcb4df6d  src/firefox-bringup/stable/ff-stable.patch
+22c1334792a2884d2adcd1e7909c83352cbb9ad647b76821a5bee2e969692ddc  src/firefox-bringup/connect/ff-connect.patch
+
+## final root-task ELF: clean-room build of ff-stable + ff-connect.patch
+098514c35f016763b47baba62b2ea2fcdab2cff9267360d3b4eb8b3af0e5c5a2  root-task.elf
+
+## compressed serial logs
+9cf3c18be65265982138dacb1fa6177c655c8491e6954c5f2ce1bfcb42c7ba28  evidence/final-vm4/connect/logs/connect-boot-10.log.gz
+bb11abaa79b3479b5c7acca94e7bc2e02efa959e16647a2f8482784aa7913107  evidence/final-vm4/connect/logs/connect-boot-11.log.gz
+a589b733cad20162ab36b48d6a29ce3fb224a11968c35ebb4bd7bb7b27ea1a29  evidence/final-vm4/connect/logs/connect-boot-1.log.gz
+7e50b83346a95f67a09053e07870774965255cbdabcb917aab7976b7a85ad95a  evidence/final-vm4/connect/logs/connect-boot-2.log.gz
+1628b27eec2050be69c826fdb2afe126cf0094060fde66de8d67c593208ac842  evidence/final-vm4/connect/logs/connect-boot-3.log.gz
+875ec141022722cf9c6249df117b898165d9f8a6788a6f04d90c835b377b37ca  evidence/final-vm4/connect/logs/connect-boot-4.log.gz
+c0aaab799ac44bb7ecccc9e4afd4aa215d5dd5bcf36b00b50057466d22106f58  evidence/final-vm4/connect/logs/connect-boot-5.log.gz
+1c3b24e71fec04b0637b0504a7635aed5473e68792acf12bacebc7e0371f230e  evidence/final-vm4/connect/logs/connect-boot-6.log.gz
+86fb45a996ff7e5ba20b264d0a18725924206660af475eb12e97b2edfc52087d  evidence/final-vm4/connect/logs/connect-boot-7.log.gz
+97348dc9c54a94608e973e6157f244276e86d063dfc294d04d3c41ce137b13a7  evidence/final-vm4/connect/logs/connect-boot-8.log.gz
+28585f747ad1103a6d745773d1c21489285482ff7d8ef74f051a9b9c8efe3d9a  evidence/final-vm4/connect/logs/connect-boot-9.log.gz
+27304999a9701ad26fd7dab6f48a634a14b6310972479b24b52d9e899107bfa6  evidence/final-vm4/connect/logs/regress-boot-12.log.gz

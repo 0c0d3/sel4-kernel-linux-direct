@@ -1,0 +1,1 @@
+7a3662191ccea42f3242f77e8c19cc378c7bf4019bb18caae56cff262706ea9e  out/root-task.elf

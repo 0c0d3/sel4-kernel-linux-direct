@@ -1,0 +1,8 @@
+work/
+build/
+__pycache__/
+*.pyc
+*.img
+*.qcow2
+*.log
+!evidence/*.txt

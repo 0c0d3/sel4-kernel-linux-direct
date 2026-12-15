@@ -1,0 +1,62 @@
+capture.py output
+monitor connected
+ready marker 'WLDEMO_READY': False
+screendump frame-1-initial target=gpu0: exists=True size=2359312
+sendkey a
+sendkey b
+sendkey spc
+screendump frame-2-afterkeys target=gpu0: exists=True size=2359312
+screendump frame-3-later target=gpu0: exists=True size=2359312
+qemu exit: 0
+PNG captures/cycle02-wl/frame-1-initial-gpu0.png stats={'size': (1024, 768), 'mean_rgb': [16.5, 48.2, 56.8], 'nonblack_pct_64x48': 100.0}
+PNG captures/cycle02-wl/frame-2-afterkeys-gpu0.png stats={'size': (1024, 768), 'mean_rgb': [16.5, 48.2, 56.8], 'nonblack_pct_64x48': 100.0}
+PNG captures/cycle02-wl/frame-3-later-gpu0.png stats={'size': (1024, 768), 'mean_rgb': [16.5, 48.2, 56.8], 'nonblack_pct_64x48': 100.0}
+GIF /tmp/opencode/sel4-direct7/ff-wayland/captures/cycle02-wl/_ignore.gif
+
+{
+  "qemu_cmd": "qemu-system-x86_64 -cpu Nehalem,-vme,+pdpe1gb,-xsave,-xsaveopt,-xsavec,-fsgsbase,-invpcid,+syscall,+lm,enforce -smp 1 -m 3072 -display none -serial file:captures/cycle02-wl/serial.log -monitor unix:captures/cycle02-wl/monitor.sock,server,nowait -no-reboot -vga none -device virtio-gpu-pci,id=gpu0 -kernel /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99 -initrd work-wl/proj/out/root-task.elf",
+  "frames": {
+    "frame-1-initial-gpu0.ppm": {
+      "size": [
+        1024,
+        768
+      ],
+      "mean_rgb": [
+        16.5,
+        48.2,
+        56.8
+      ],
+      "nonblack_pct_64x48": 100.0
+    },
+    "frame-2-afterkeys-gpu0.ppm": {
+      "size": [
+        1024,
+        768
+      ],
+      "mean_rgb": [
+        16.5,
+        48.2,
+        56.8
+      ],
+      "nonblack_pct_64x48": 100.0
+    },
+    "frame-3-later-gpu0.ppm": {
+      "size": [
+        1024,
+        768
+      ],
+      "mean_rgb": [
+        16.5,
+        48.2,
+        56.8
+      ],
+      "nonblack_pct_64x48": 100.0
+    }
+  },
+  "gif": "/tmp/opencode/sel4-direct7/ff-wayland/captures/cycle02-wl/_ignore.gif",
+  "gif_frames": [
+    "frame-1-initial",
+    "frame-2-afterkeys",
+    "frame-3-later"
+  ]
+}

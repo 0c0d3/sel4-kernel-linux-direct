@@ -1,0 +1,595 @@
+diff -ruN a/src/gen_ramfs.py b/src/gen_ramfs.py
+--- a/src/gen_ramfs.py	2026-12-14 15:46:04.976641010 -0300
++++ b/src/gen_ramfs.py	2026-12-15 02:11:24.457842667 -0300
+@@ -75,6 +75,8 @@
+ #       ("bin/hello", "bin/hello", 0o755),
+ #       ("bin/uname", "bin/uname", 0o755),
+     ("bin/busybox", "bin/busybox", 0o755),
++    # ff-marionette: minimal Marionette client (loopback, no F5 needed)
++    ("bin/marclient", "bin/marclient", 0o755),
+     ("etc/ffprofile/cert9.db", "etc/ffprofile/cert9.db", 0o644),
+     ("etc/ffprofile/pkcs11.txt", "etc/ffprofile/pkcs11.txt", 0o644),
+     ("etc/ffprofile/user.js", "etc/ffprofile/user.js", 0o644),
+diff -ruN a/src/root_main.c b/src/root_main.c
+--- a/src/root_main.c	2026-12-15 01:08:37.692978423 -0300
++++ b/src/root_main.c	2026-12-15 04:05:58.824613297 -0300
+@@ -2291,7 +2291,12 @@
+           parent->pid, pt->tid, parent->npages, (unsigned long)clone_flags, (unsigned long)child_stack,
+           slot_free_n, (unsigned long)slot_cursor, (unsigned long)regs->rip,
+           cfm ? cfm->ff_id : -1, cfm ? (unsigned long)(cfm->file_off + (regs->rip - cfm->start)) : 0); }
+-    if ((clone_flags & 0x00004000ULL /* CLONE_VFORK */) && parent->npages > 4096) {
++    /* ff-marionette: the 4096-page cap made posix_spawn/vfork fail with ENOSYS
++     * for the browser-sized parent, so Firefox fell back to an expensive fork
++     * whose child then crashed.  The eager copy shares clean file pages and
++     * skips zero pages (ff-untyped), so let it try; it still fails cleanly
++     * with ENOMEM if the frame/CNode pool cannot take it. */
++    if ((clone_flags & 0x00004000ULL /* CLONE_VFORK */) && parent->npages > 16384) {
+         LOG("[disp] vfork pid=%d npages=%d too large for eager copy -> ENOSYS (free_n=%d)\n", parent->pid, parent->npages, slot_free_n);
+         return -38;
+     }
+@@ -4154,7 +4159,11 @@
+ #define NET_E_PIPE     32
+ #define NET_DMA_PAGES  48
+ #define NET_DMA_VA     (2ULL << 39) /* root vspace PML4 idx 2 (idx0 image, idx1 window) */
+-#define NET_MAX_SOCK   4
++#define NET_MAX_SOCK   8
++/* ff-marionette: loopback listener + reverse tunnel to the host relay. */
++#define NET_LOOP_IP      0x7f000001u /* 127.0.0.1 */
++#define NET_TUNNEL_IP    0x0a000202u /* 10.0.2.2 (slirp host alias) */
++#define NET_TUNNEL_PORT  2830
+ 
+ static word net_bar_cap;
+ static int net_dma_ready, net_dev_state; /* 0 uninit, 1 ready, -1 failed */
+@@ -4169,6 +4178,13 @@
+ 
+ struct netsock {
+     int used, type, nonblock, connected, has_remote, rd_closed, wr_closed;
++    /* ff-marionette: loopback listener.  Firefox's Marionette server binds
++     * 127.0.0.1 (nsIServerSocket LoopbackOnly) and the F5 bridge has no
++     * listen/accept on the wire, so bind() to loopback only records the
++     * address and listen() marks it.  accept() opens the reverse tunnel
++     * (guest -> host relay, an ordinary F5 client connection) and hands it
++     * to the guest as the accepted stream. */
++    int is_loop, listening, tunnel_slot; /* tunnel_slot: -1 = none */
+     uint32_t rip; uint16_t rport, lport;
+     /* ff-page: queued synthetic DNS replies (glibc sends A and AAAA in
+      * parallel on the same UDP socket; one slot would lose the first). */
+@@ -4331,15 +4347,15 @@
+     int slot = -1;
+     for (int i = 0; i < NET_MAX_SOCK; i++) if (!netsocks[i].used) { slot = i; break; }
+     if (slot < 0) return -NET_E_EMFILE;
+-    if (type == 1 && net_tcp_owner >= 0) {
+-        plat_log("[net] socket STREAM refused EMFILE (single TCP conn, owner=%d)\n", net_tcp_owner);
+-        return -NET_E_EMFILE;
+-    }
++    /* ff-marionette: TCP ownership of the single connection is claimed at
++     * connect() time, not at socket() time.  A socket that is only bound
++     * (e.g. Marionette's loopback listener) must not be refused because
++     * another socket is connected. */
+     int e = net_ensure_dev();
+     if (e) return e;
+     memset(&netsocks[slot], 0, sizeof(netsocks[slot]));
+     netsocks[slot].used = 1; netsocks[slot].type = type; netsocks[slot].nonblock = nonblock;
+-    if (type == 1) net_tcp_owner = slot;
++    netsocks[slot].tunnel_slot = -1;
+     *slot_out = slot;
+     plat_log("[net] socket type=%d slot=%d nonblock=%d\n", type, slot, nonblock);
+     return 0;
+@@ -4356,6 +4372,10 @@
+         }
+         net_tcp_owner = -1;
+     }
++    /* ff-marionette: a closed tunnel frees its loopback listener for the
++     * next accept (Marionette reconnects are possible). */
++    for (int i = 0; i < NET_MAX_SOCK; i++)
++        if (netsocks[i].used && netsocks[i].tunnel_slot == slot) netsocks[i].tunnel_slot = -1;
+     memset(s, 0, sizeof(*s));
+     return 0;
+ }
+@@ -4366,10 +4386,54 @@
+     if (!s) return -NET_E_NOTSOCK;
+     s->lport = port;
+     char b[20]; net_fmt_ip(ip, b, sizeof(b));
++    if (ip == NET_LOOP_IP) {
++        /* ff-marionette: Marionette's LoopbackOnly server socket.  It is not
++         * an F5 wire socket; stop owning the single TCP connection. */
++        s->is_loop = 1;
++        if (net_tcp_owner == slot) net_tcp_owner = -1;
++        plat_log("[net] bind LOOP slot=%d %s:%u\n", slot, b, port);
++        return 0;
++    }
+     plat_log("[net] bind slot=%d %s:%u\n", slot, b, port);
+     return 0;
+ }
+ 
++int plat_net_listen(int slot, int backlog)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    if (s->is_loop) {
++        s->listening = 1;
++        plat_log("[net] listen LOOP slot=%d 127.0.0.1:%u backlog=%d\n", slot, s->lport, backlog);
++        return 0;
++    }
++    plat_log("[net] listen slot=%d NOTSUP (F5 client-only stack)\n", slot);
++    return -NET_E_NOTSUPP;
++}
++
++/* ff-marionette accept: the tunnel is an ordinary outbound F5 TCP connection
++ * to the host relay; the guest receives its slot as the accepted stream. */
++int plat_net_accept(int slot, int nonblock, int *newslot)
++{
++    struct netsock *s = net_sock_get(slot);
++    if (!s) return -NET_E_NOTSOCK;
++    if (!s->is_loop || !s->listening) return -NET_E_NOTSUPP;
++    if (s->tunnel_slot >= 0) return -NET_E_AGAIN;
++    int t = -1;
++    int e = plat_net_sock_open(1, nonblock, &t);
++    if (e) { plat_log("[net] accept LOOP slot=%d tunnel socket refused e=%d\n", slot, e); return e; }
++    e = plat_net_connect(t, NET_TUNNEL_IP, NET_TUNNEL_PORT);
++    if (e) {
++        plat_log("[net] accept LOOP slot=%d tunnel connect failed e=%d\n", slot, e);
++        plat_net_sock_release(t);
++        return e;
++    }
++    s->tunnel_slot = t;
++    *newslot = t;
++    plat_log("[net] accept LOOP slot=%d -> tunnel slot=%d conn=%d\n", slot, t, s->connected);
++    return 0;
++}
++
+ static int net_map_conn_err(const char *err, int is_connect)
+ {
+     if (err && strstr(err, "arp")) return NET_E_HOSTUNREACH;
+@@ -4385,7 +4449,12 @@
+     char b[20]; net_fmt_ip(ip, b, sizeof(b));
+     if (s->type == 2) { s->rip = ip; s->rport = port; s->has_remote = 1; plat_log("[net] connect DGRAM slot=%d -> %s:%u\n", slot, b, port); return 0; }
+     if (s->connected) return -NET_E_EISCONN;
+-    int e = net_ensure_dev(); if (e) return e;
++    if (net_tcp_owner >= 0 && net_tcp_owner != slot) {
++        plat_log("[net] connect STREAM slot=%d refused EMFILE (single TCP conn, owner=%d)\n", slot, net_tcp_owner);
++        return -NET_E_EMFILE;
++    }
++    net_tcp_owner = slot;
++    int e = net_ensure_dev(); if (e) { if (net_tcp_owner == slot) net_tcp_owner = -1; return e; }
+     /* fresh stack per connection: tcpip_min is single-socket without reuse
+      * state; keep the ephemeral-port counter so a reconnect does not reuse
+      * the exact tuple+ISS of the previous (TIME_WAIT) connection. */
+@@ -4406,6 +4475,7 @@
+     int en = net_map_conn_err(net_conn_error(&net_conn), 1);
+     plat_log("[net] connect FAIL slot=%d r=%d err=%s -> errno=%d stack=%s rx=%u arp=%u\n",
+              slot, r, net_conn_error(&net_conn), -en, tcpip_last_error(&net_st), net_st.rx_frames, net_st.rx_arp);
++    if (net_tcp_owner == slot) net_tcp_owner = -1;
+     return -en;
+ }
+ 
+@@ -4560,6 +4630,15 @@
+     struct netsock *s = net_sock_get(slot);
+     *readable = *writable = *hup = 0;
+     if (!s) return -NET_E_NOTSOCK;
++    if (s->is_loop) {
++        /* readable == accept() would start a tunnel; not while one is live.
++         * A real listening socket is also writable, report it as such. */
++        *readable = s->listening && s->tunnel_slot < 0;
++        *writable = s->listening;
++        { static int nlp; if (nlp < 100) { nlp++;
++            plat_log("[net] poll LOOP slot=%d listening=%d tunnel=%d -> rd=%d wr=%d\n", slot, s->listening, s->tunnel_slot, *readable, *writable); } }
++        return 0;
++    }
+     if (s->type == 2) { *readable = s->dns_count > 0; *writable = 1; return 0; }
+     if (net_tcp_owner == slot && s->connected) {
+         net_pump_once(&net_conn);
+@@ -4589,6 +4668,7 @@
+ {
+     struct netsock *s = net_sock_get(slot);
+     if (!s) return -NET_E_NOTSOCK;
++    if (s->is_loop) { *ip = NET_LOOP_IP; *port = s->lport; return 0; }
+     *ip = net_dev_state == 1 ? net_cfg.ip : 0;
+     *port = s->lport ? s->lport : (s->connected ? net_st.sock.local_port : 0);
+     return 0;
+diff -ruN a/src/syscall_core.c b/src/syscall_core.c
+--- a/src/syscall_core.c	2026-12-14 21:46:52.496863499 -0300
++++ b/src/syscall_core.c	2026-12-15 02:10:11.334311777 -0300
+@@ -862,6 +862,41 @@
+ };
+ static struct eventfd_obj eventfds[MAX_EVENTFDS];
+ 
++/* ff-marionette: in-guest loopback TCP.  Firefox's Marionette server binds
++ * 127.0.0.1 (LoopbackOnly) and the F5 bridge has no listen/accept on the
++ * wire; a loopback connection is just two pipes (one per direction), so it
++ * runs entirely in the personality.  A connecting fd is turned into FD_LOOP
++ * and its server end is queued on the listener (FD_LOOPLSN). */
++#define MAX_LOOPQ 16
++static struct { int used; uint16_t port; struct openfile *server; } loopq[MAX_LOOPQ];
++
++static int loopq_ready(uint16_t port)
++{
++    for (int i = 0; i < MAX_LOOPQ; i++)
++        if (loopq[i].used && loopq[i].port == port) return 1;
++    return 0;
++}
++static struct openfile *loop_listener(uint16_t port)
++{
++    for (int i = 0; i < MAX_OPENFILES; i++)
++        if (openfiles[i].used && openfiles[i].kind == FD_LOOPLSN && openfiles[i].lo_port == port)
++            return &openfiles[i];
++    return 0;
++}
++static int loop_pipe_alloc(void)
++{
++    for (int i = 0; i < MAX_PIPES; i++) {
++        if (pipes[i].used) continue;
++        xs_memset(&pipes[i], 0, sizeof(pipes[i]));
++        pipes[i].used = 1; pipes[i].readers = 1; pipes[i].writers = 1;
++        return i;
++    }
++    return -1;
++}
++static int loop_readable(struct openfile *of) { struct pipeobj *pp = &pipes[of->pipe_id]; return pp->count > 0 || pp->writers == 0; }
++static int loop_writable(struct openfile *of) { return pipes[of->pipe_id2].readers > 0; }
++static int loop_hup(struct openfile *of) { return pipes[of->pipe_id].writers == 0; }
++
+ /* current thread for blocking I/O parking (dispatcher is single-threaded) */
+ 
+ static struct thread *io_cur;
+@@ -948,6 +983,10 @@
+             { static int npr; if (npr < 400) { npr++; plat_log("[poll] probe tid=%d fd=%d slot=%d ev=%x rd=%d wr=%d hu=%d\n", t->tid, fd, (int)of->pipe_id, (unsigned)(unsigned short)ev, rd, wr, hu); } }
+             if ((ev & 1) && rd) return 1; if ((ev & 4) && wr) return 1; if (hu) return 1; }
+ 
++        else if (of->kind == FD_LOOPLSN) { if ((ev & 1) && loopq_ready((uint16_t)of->lo_port)) return 1; if (ev & 4) return 1; }
++
++        else if (of->kind == FD_LOOP) { if ((ev & 1) && loop_readable(of)) return 1; if ((ev & 4) && loop_writable(of)) return 1; if ((ev & 0x10) && loop_hup(of)) return 1; }
++
+         else return 1; /* regular/devnull/etc.: always ready */
+ 
+     }
+@@ -1027,6 +1066,8 @@
+             else if (f->kind == FD_PIPE_W) ready = 1;
+             else if (f->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; plat_net_poll((int)f->pipe_id, &rd, &wr, &hu); if (rd) sock_ev |= 1; if (wr) sock_ev |= 4; if (hu) sock_ev |= 0x10; if (sock_ev & (epolls[id].events[i] | 0x10)) ready = 1;
+                 { static int nsc; if (nsc < 400) { nsc++; plat_log("[epoll] scan id=%d fd=%d slot=%d ev=%x sock_ev=%x rd=%d wr=%d hu=%d ready=%d\n", id, fd, (int)f->pipe_id, epolls[id].events[i], sock_ev, rd, wr, hu, ready); } } }
++            else if (f->kind == FD_LOOPLSN) { if (loopq_ready((uint16_t)f->lo_port)) sock_ev |= 1; sock_ev |= 4; if (sock_ev & (epolls[id].events[i] | 0x10)) ready = 1; }
++            else if (f->kind == FD_LOOP) { if (loop_readable(f)) sock_ev |= 1; if (loop_writable(f)) sock_ev |= 4; if (loop_hup(f)) sock_ev |= 0x10; if (sock_ev & (epolls[id].events[i] | 0x10)) ready = 1; }
+         }
+         if (ready) {
+             uint32_t oev = sock_ev ? sock_ev : (epolls[id].events[i] ? epolls[id].events[i] : 1);
+@@ -1084,6 +1125,12 @@
+      * (sends TCP FIN if it owned the single connection). */
+     if (of->kind == FD_SOCK) { plat_net_sock_release((int)of->pipe_id); }
+ 
++    /* ff-marionette: drop both pipe ends of a loopback connection. */
++    if (of->kind == FD_LOOP) {
++        if (of->pipe_id < MAX_PIPES) { if (pipes[of->pipe_id].readers > 0) pipes[of->pipe_id].readers--; plat_pipe_wake(of->pipe_id); }
++        if (of->pipe_id2 < MAX_PIPES) { if (pipes[of->pipe_id2].writers > 0) pipes[of->pipe_id2].writers--; plat_pipe_wake(of->pipe_id2); }
++    }
++
+     dyn_release(of->dyn); /* ff-stable: last openfile of a dyn inode */
+ 
+     xs_memset(of, 0, sizeof(*of));
+@@ -1392,7 +1439,7 @@
+ 
+     }
+ 
+-    case FD_PIPE_R: {
++    case FD_PIPE_R: case FD_LOOP: {
+         struct pipeobj *pp = &pipes[of->pipe_id];
+         if (pp->count == 0) {
+             if (pp->writers == 0) return 0;
+@@ -1518,6 +1565,21 @@
+ 
+     }
+ 
++    case FD_LOOP: { /* ff-marionette: write side is the second pipe */
++        struct pipeobj *pp = &pipes[of->pipe_id2];
++        if (pp->readers == 0) { *err_out = -ERR_PIPE; return -1; }
++        uint64_t space = sizeof(pp->buf) - pp->count;
++        if (space == 0) {
++            if (of->flags & O_NONBLOCK) { *err_out = -ERR_AGAIN; return -1; }
++            plat_yield(); *err_out = -ERR_INTR; return -1;
++        }
++        uint64_t n = len < space ? len : space;
++        for (uint64_t i = 0; i < n; i++) { pp->buf[pp->wpos] = buf[i]; pp->wpos = (pp->wpos + 1) % sizeof(pp->buf); }
++        pp->count += (uint32_t)n;
++        plat_pipe_wake(of->pipe_id2);
++        return (int)n;
++    }
++
+     case FD_DIR: *err_out = -ERR_ISDIR; return -1;
+ 
+     default: *err_out = -ERR_BADF; return -1;
+@@ -1638,6 +1700,8 @@
+ 
+     else if (of && of->kind == FD_SOCK) { type = 0xc000; mode_perm = 0x1ff; ino = 7000 + of->pipe_id; }
+ 
++    else if (of && (of->kind == FD_LOOP || of->kind == FD_LOOPLSN)) { type = 0xc000; mode_perm = 0x1ff; ino = 7000 + of->pipe_id; }
++
+     else if (of && of->kind == FD_DEVZERO) { type = 0x2000; mode_perm = 0x666; ino = 5002; rdev = (1ULL << 8) | 5; }
+ 
+     else if (of && (of->kind == FD_PIPE_R || of->kind == FD_PIPE_W || of->kind == FD_EVENTFD)) { type = 0x1000; mode_perm = 0x600; ino = 6000 + of->pipe_id; }
+@@ -2477,6 +2541,10 @@
+                 else if (of->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; any_sock = 1; plat_net_poll((int)of->pipe_id, &rd, &wr, &hu); if ((ev & 1) && rd) rev |= 1; if ((ev & 4) && wr) rev |= 4; if ((ev & 0x10) && hu) rev |= 0x10; if (hu && !rd) rev |= 0x11;
+                     plat_log("[poll] tid=%d fd=%d slot=%d ev=%x rev=%x rd=%d wr=%d hu=%d\n", t->tid, fd, (int)of->pipe_id, (unsigned)(unsigned short)ev, (unsigned)(unsigned short)rev, rd, wr, hu); }
+ 
++                else if (of->kind == FD_LOOPLSN) { any_sock = 1; if ((ev & 1) && loopq_ready((uint16_t)of->lo_port)) rev |= 1; if (ev & 4) rev |= 4; }
++
++                else if (of->kind == FD_LOOP) { any_pipe = 1; first_pipe = of->pipe_id; if ((ev & 1) && loop_readable(of)) rev |= 1; if ((ev & 4) && loop_writable(of)) rev |= 4; if ((ev & 0x10) && loop_hup(of)) rev |= 0x10; }
++
+                 else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; any_pipe = 1; first_pipe = of->pipe_id; if (pp->readers == 0) rev |= 8; else rev |= 4; }
+ 
+                 *(short *)(pf + 6) = rev;
+@@ -2505,24 +2573,28 @@
+ 
+             }
+ 
+-            if (any_sock && ++sock_spins <= (timeout > 0 ? 12 : 2000)) { plat_yield(); continue; }
++            /* ff-marionette: a socket in the poll set used to spin (up to
++               2000 yield rounds, each pumping the NIC with its full spin
++               budget) and hold the CPU while other guest threads waited.
++               Park instead: the thread is resumed by the deadline (or early
++               when plat_poll_ready sees an event) and re-runs poll(). */
++            if (any_sock && ++sock_spins <= 8) { plat_yield(); continue; }
+ 
+-            if (!any_sock) { /* park until an fd is ready or the deadline expires */
++            { /* park until an fd is ready or the deadline expires */
+ 
+                 t->park_kind = 3; t->park_pipe = first_pipe; t->park_buf = a1; t->park_len = (uint64_t)nfds;
+ 
+-                t->park_deadline = timeout > 0 ? plat_mono_ns() + (uint64_t)timeout * 1000000ULL : 0;
++                uint64_t now = plat_mono_ns();
++                uint64_t dl = timeout > 0 ? now + (uint64_t)timeout * 1000000ULL : now + 5000000ULL;
++
++                t->park_deadline = dl;
+ 
+-                plat_log("[poll] park tid=%d fds=%d pipe=%u tmo=%ld\n", t->tid, nfds, first_pipe, (long)timeout);
++                plat_log("[poll] park tid=%d fds=%d pipe=%u tmo=%ld sock=%d\n", t->tid, nfds, first_pipe, (long)timeout, any_sock);
+ 
+                 return 0;
+ 
+             }
+ 
+-            plat_yield();
+-
+-            return 0; /* socket-only poll: spurious wakeup, guest re-polls */
+-
+         }
+ 
+     }
+@@ -3094,6 +3166,10 @@
+ 
+                     else if (of->kind == FD_PIPE_R && (pipes[of->pipe_id].count || pipes[of->pipe_id].writers == 0)) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; }
+ 
++                    else if (of->kind == FD_LOOP && loop_readable(of)) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; }
++
++                    else if (of->kind == FD_LOOPLSN && loopq_ready((uint16_t)of->lo_port)) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; }
++
+                     else if (of->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; plat_net_poll((int)of->pipe_id, &rd, &wr, &hu); if (rd || hu) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; } }
+ 
+                 }
+@@ -3376,6 +3452,27 @@
+         uint32_t ip = 0; uint16_t port = 0;
+         int e = sock_read_addr(p, a2, a3, &ip, &port);
+         if (e) { plat_log("[disp] connect pid=%d fd=%d -> bad addr err=%d\n", p->pid, (int)a1, e); return e; }
++        /* ff-marionette: in-guest loopback (two pipes, see loopq above). */
++        if (ip == 0x7f000001u) {
++            struct openfile *ls = loop_listener(port);
++            if (!ls) { plat_log("[disp] connect LOOP pid=%d fd=%d port=%u -> ECONNREFUSED\n", p->pid, (int)a1, port); return -111; }
++            int pa = loop_pipe_alloc(), pb = loop_pipe_alloc();
++            struct openfile *srv = (pa >= 0 && pb >= 0) ? of_alloc() : 0;
++            int qi = -1;
++            for (int i = 0; srv && i < MAX_LOOPQ; i++) if (!loopq[i].used) { qi = i; break; }
++            if (!srv || qi < 0) {
++                if (pa >= 0) pipes[pa].used = 0;
++                if (pb >= 0) pipes[pb].used = 0;
++                if (srv) of_release(srv);
++                return -ERR_NFILE;
++            }
++            srv->kind = FD_LOOP; srv->pipe_id = (uint32_t)pa; srv->pipe_id2 = (uint32_t)pb; srv->flags = 2;
++            loopq[qi].used = 1; loopq[qi].port = port; loopq[qi].server = srv;
++            plat_net_sock_release((int)of->pipe_id);
++            of->kind = FD_LOOP; of->pipe_id = (uint32_t)pb; of->pipe_id2 = (uint32_t)pa; of->flags = 2;
++            plat_log("[disp] connect LOOP pid=%d fd=%d port=%u pipes=%d/%d queue=%d\n", p->pid, (int)a1, port, pa, pb, qi);
++            return 0;
++        }
+         int nonblock = (of->flags & O_NONBLOCK) ? 1 : 0;
+         plat_log("[disp] connect pid=%d fd=%d slot=%d type=%lu nonblock=%d -> %lu:%u\n",
+                  p->pid, (int)a1, (int)of->pipe_id, (unsigned long)of->pos, nonblock,
+@@ -3385,16 +3482,58 @@
+                  p->pid, (int)a1, (int)of->pipe_id, cr, cr < 0 ? -cr : 0);
+         return cr;
+     }
+-    case 43: { /* accept: F5 tcpip_min is client-only */
++    case 43: case 288: { /* accept / accept4 (ff-marionette: loopback listener) */
+         struct openfile *of = fd_get(p, (int)a1);
+         if (!of) return -ERR_BADF;
++        if (of->kind == FD_LOOPLSN) {
++            int qi = -1;
++            for (int i = 0; i < MAX_LOOPQ; i++) if (loopq[i].used && loopq[i].port == of->lo_port) { qi = i; break; }
++            if (qi < 0) return -ERR_AGAIN;
++            struct openfile *srv = loopq[qi].server;
++            loopq[qi].used = 0; loopq[qi].server = 0;
++            int clo = (nr == 288 && (a4 & 0x80000)) != 0;
++            int fd = fd_install(p, srv, clo);
++            if (fd < 0) { of_release(srv); return fd; }
++            if (a2) sock_write_addr(p, a2, a3, 0x7f000001u, (uint16_t)(40000 + (srv->pipe_id & 0xfff)));
++            plat_log("[disp] accept LOOP pid=%d fd=%d -> newfd=%d read=%u write=%u\n", p->pid, (int)a1, fd, srv->pipe_id, srv->pipe_id2);
++            return fd;
++        }
+         if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
+-        plat_log("[disp] accept pid=%d fd=%d NOTSUP (client-only stack)\n", p->pid, (int)a1);
+-        return -ERR_NOSUP;
++        int nonblock = (of->flags & O_NONBLOCK) ? 1 : 0;
++        int cloexec = 0;
++        if (nr == 288 && (a4 & 0x800)) nonblock = 1;
++        if (nr == 288 && (a4 & 0x80000)) cloexec = 1;
++        int nslot = -1;
++        int r = plat_net_accept((int)of->pipe_id, nonblock, &nslot);
++        plat_log("[disp] accept pid=%d fd=%d slot=%d -> r=%d newslot=%d\n", p->pid, (int)a1, (int)of->pipe_id, r, nslot);
++        if (r) return r;
++        struct openfile *nf = of_alloc();
++        if (!nf) { plat_net_sock_release(nslot); return -ERR_NFILE; }
++        nf->kind = FD_SOCK; nf->pipe_id = (uint32_t)nslot; nf->pos = 1; /* SOCK_STREAM */
++        nf->flags = 2 | (nonblock ? O_NONBLOCK : 0);
++        int fd = fd_install(p, nf, cloexec);
++        if (fd < 0) { xs_memset(nf, 0, sizeof(*nf)); plat_net_sock_release(nslot); return fd; }
++        if (a2) {
++            uint32_t pip = 0; uint16_t pport = 0;
++            if (plat_net_getpeer(nslot, &pip, &pport) == 0) sock_write_addr(p, a2, a3, pip, pport);
++        }
++        return fd;
+     }
+     case 44: { /* sendto(fd,buf,len,flags,dest,destlen) */
+         struct openfile *of = fd_get(p, (int)a1);
+         if (!of) return -ERR_BADF;
++        if (of->kind == FD_LOOP) { /* ff-marionette: send() == write to the loop pipe */
++            uint64_t total = a3, done = 0; int err = 0;
++            while (done < total) {
++                uint64_t chunk = total - done; if (chunk > sizeof(bounce)) chunk = sizeof(bounce);
++                if (gmem_read(p, a2 + done, bounce, chunk) < 0) return done ? (long)done : -ERR_FAULT;
++                int n = of_write_bounce(of, bounce, chunk, &err);
++                if (n < 0) return done ? (long)done : err;
++                done += (uint64_t)n;
++                if ((uint64_t)n < chunk) break;
++            }
++            return (long)done;
++        }
+         if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
+         if (a4 & 2) return -ERR_NOSUP; /* MSG_PEEK nonsense on send */
+         uint32_t ip = 0; uint16_t port = 0; int has_dest = 0;
+@@ -3414,6 +3553,20 @@
+     case 45: { /* recvfrom(fd,buf,len,flags,src,srclen) */
+         struct openfile *of = fd_get(p, (int)a1);
+         if (!of) return -ERR_BADF;
++        if (of->kind == FD_LOOP) { /* ff-marionette: recv() == read from the loop pipe */
++            uint64_t total = a3, done = 0; int err = 0;
++            while (done < total) {
++                uint64_t chunk = total - done; if (chunk > sizeof(bounce)) chunk = sizeof(bounce);
++                int n = of_read_bounce(of, bounce, chunk, &err);
++                if (n < 0) return done ? (long)done : err;
++                if (n == 0) break;
++                if (gmem_write(p, a2 + done, bounce, (uint64_t)n) < 0) return done ? (long)done : -ERR_FAULT;
++                done += (uint64_t)n;
++                if ((uint64_t)n < chunk) break;
++            }
++            if (done && a5) sock_write_addr(p, a5, a6, 0x7f000001u, 2828);
++            return (long)done;
++        }
+         if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
+         if (a4 & 2) { plat_log("[disp] recvfrom MSG_PEEK pid=%d NOTSUP\n", p->pid); return -ERR_NOSUP; }
+         int nonblock = ((of->flags & O_NONBLOCK) || (a4 & 0x40)) ? 1 : 0;
+@@ -3502,6 +3655,13 @@
+     case 48: { /* shutdown(fd,how) */
+         struct openfile *of = fd_get(p, (int)a1);
+         if (!of) return -ERR_BADF;
++        if (of->kind == FD_LOOP) {
++            if (a2 > 2) return -ERR_INVAL;
++            if (a2 & 1) { if (of->pipe_id2 < MAX_PIPES && pipes[of->pipe_id2].writers > 0) pipes[of->pipe_id2].writers--; plat_pipe_wake(of->pipe_id2); }
++            if (a2 & 2) { if (of->pipe_id < MAX_PIPES && pipes[of->pipe_id].readers > 0) pipes[of->pipe_id].readers--; plat_pipe_wake(of->pipe_id); }
++            plat_log("[disp] shutdown LOOP fd=%d how=%d\n", (int)a1, (int)a2);
++            return 0;
++        }
+         if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
+         if (a2 > 2) return -ERR_INVAL;
+         return plat_net_shutdown((int)of->pipe_id, (int)a2);
+@@ -3513,18 +3673,36 @@
+         uint32_t ip = 0; uint16_t port = 0;
+         int e = sock_read_addr(p, a2, a3, &ip, &port);
+         if (e) return e;
++        /* ff-marionette: loopback listener lives in the personality. */
++        if (ip == 0x7f000001u) {
++            plat_net_sock_release((int)of->pipe_id);
++            of->kind = FD_LOOPLSN;
++            of->lo_port = port ? port : (uint16_t)(32768 + (a1 & 0xff));
++            plat_log("[disp] bind LOOP pid=%d fd=%d port=%u\n", p->pid, (int)a1, of->lo_port);
++            return 0;
++        }
+         return plat_net_bind((int)of->pipe_id, ip, port);
+     }
+-    case 50: { /* listen: client-only stack */
++    case 50: { /* listen (ff-marionette: loopback listener only) */
+         struct openfile *of = fd_get(p, (int)a1);
+         if (!of) return -ERR_BADF;
++        if (of->kind == FD_LOOPLSN) {
++            plat_log("[disp] listen LOOP pid=%d fd=%d port=%u backlog=%d -> 0\n", p->pid, (int)a1, of->lo_port, (int)a2);
++            return 0;
++        }
+         if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
+-        plat_log("[disp] listen pid=%d fd=%d NOTSUP (client-only stack)\n", p->pid, (int)a1);
+-        return -ERR_NOSUP;
++        int r = plat_net_listen((int)of->pipe_id, (int)a2);
++        plat_log("[disp] listen pid=%d fd=%d slot=%d backlog=%d -> %d\n", p->pid, (int)a1, (int)of->pipe_id, (int)a2, r);
++        return r;
+     }
+     case 51: case 52: { /* getsockname / getpeername */
+         struct openfile *of = fd_get(p, (int)a1);
+         if (!of) return -ERR_BADF;
++        if (of->kind == FD_LOOPLSN) return sock_write_addr(p, a2, a3, 0x7f000001u, of->lo_port);
++        if (of->kind == FD_LOOP) {
++            if (nr == 51) return sock_write_addr(p, a2, a3, 0x7f000001u, 2828);
++            return sock_write_addr(p, a2, a3, 0x7f000001u, (uint16_t)(40000 + (of->pipe_id & 0xfff)));
++        }
+         if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
+         uint32_t ip = 0; uint16_t port = 0;
+         int e = (nr == 51) ? plat_net_getsockname((int)of->pipe_id, &ip, &port)
+@@ -3535,6 +3713,7 @@
+     case 54: { /* setsockopt: accept-and-ignore common SOL_SOCKET options */
+         struct openfile *of = fd_get(p, (int)a1);
+         if (!of) return -ERR_BADF;
++        if (of->kind == FD_LOOP || of->kind == FD_LOOPLSN) { plat_log("[disp] setsockopt LOOP pid=%d fd=%d level=%lu opt=%lu (ignored)\n", p->pid, (int)a1, a2, a3); return 0; }
+         if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
+         plat_log("[disp] setsockopt pid=%d fd=%d level=%lu opt=%lu (ignored)\n", p->pid, (int)a1, a2, a3);
+         return 0;
+@@ -3542,6 +3721,23 @@
+     case 55: { /* getsockopt */
+         struct openfile *of = fd_get(p, (int)a1);
+         if (!of) return -ERR_BADF;
++        if (of->kind == FD_LOOP || of->kind == FD_LOOPLSN) {
++            if (!a4 || !a5) return -ERR_INVAL;
++            int val = 0, outlen = 4;
++            if ((int)a2 != 1) return -ERR_NOPROTOOPT;
++            switch ((int)a3) {
++                case 2: val = 1; break;   /* SO_REUSEADDR */
++                case 3: val = 1; break;   /* SO_TYPE = SOCK_STREAM */
++                case 4: val = 0; break;   /* SO_ERROR */
++                case 7: case 8: val = 8192; break; /* SNDBUF / RCVBUF */
++                case 38: val = 6; break;  /* SO_PROTOCOL */
++                case 39: val = 2; break;  /* SO_DOMAIN */
++                default: return -ERR_NOPROTOOPT;
++            }
++            if (gmem_write(p, a4, &val, 4) < 0) return -ERR_FAULT;
++            if (gmem_write(p, a5, &outlen, 4) < 0) return -ERR_FAULT;
++            return 0;
++        }
+         if (of->kind != FD_SOCK) return -ERR_NOTSOCK;
+         if (!a4 || !a5) return -ERR_INVAL;
+         int level = (int)a2, opt = (int)a3, val = -1, outlen = 4;
+diff -ruN a/src/syscall_core.h b/src/syscall_core.h
+--- a/src/syscall_core.h	2026-12-14 22:29:15.713218554 -0300
++++ b/src/syscall_core.h	2026-12-15 02:05:55.496964871 -0300
+@@ -43,7 +43,9 @@
+ enum fd_kind { FD_NONE = 0, FD_REG, FD_DIR, FD_SYMLINK, FD_SERIAL_IN, FD_SERIAL_OUT,
+                FD_DEVNULL, FD_DEVZERO, FD_PIPE_R, FD_PIPE_W, FD_EPOLL, FD_TMPFILE,
+                FD_SOCK, /* ff-page: F5 network bridge socket (stream=TCP, dgram=DNS emu) */
+-               FD_EVENTFD /* ff-clock: real eventfd counter object (syscall_core.c) */ };
++               FD_EVENTFD, /* ff-clock: real eventfd counter object (syscall_core.c) */
++               FD_LOOP,    /* ff-marionette: in-guest loopback TCP connection (two pipes) */
++               FD_LOOPLSN /* ff-marionette: in-guest loopback listener */ };
+ 
+ struct ramnode {
+     const char *path;          /* absolute without leading '/', "" = root */
+@@ -82,6 +84,8 @@
+     uint32_t flags;               /* open flags (access mode low bits) */
+     uint32_t refcount;
+     uint32_t pipe_id;
++    uint32_t pipe_id2;            /* ff-marionette: FD_LOOP write pipe */
++    uint32_t lo_port;             /* ff-marionette: FD_LOOPLSN bound port */
+     uint64_t dir_index;           /* getdents cursor */
+     int used;
+ };
+@@ -331,6 +335,8 @@
+ int plat_net_sock_release(int slot);
+ int plat_net_connect(int slot, uint32_t ip, uint16_t port);
+ int plat_net_bind(int slot, uint32_t ip, uint16_t port);
++int plat_net_listen(int slot, int backlog);          /* ff-marionette: loopback only */
++int plat_net_accept(int slot, int nonblock, int *newslot); /* ff-marionette: reverse tunnel */
+ int plat_net_sendto(int slot, const unsigned char *buf, uint64_t len,
+                     uint32_t ip, uint16_t port, int has_dest, int nonblock);
+ int plat_net_recvfrom(int slot, unsigned char *buf, uint64_t len, int nonblock,

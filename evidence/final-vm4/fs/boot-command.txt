@@ -1,0 +1,10 @@
+# Boot FF-FS: pristine seL4 + userspace virtio-blk driver + Firefox disk image.
+# (exact command used by src/firefox-bringup/fs/run_qemu_fs.sh; one QEMU at a time)
+qemu-system-x86_64 \
+  -cpu Nehalem,-vme,+pdpe1gb,-xsave,-xsaveopt,-xsavec,-fsgsbase,-invpcid,+syscall,+lm,enforce \
+  -smp 1 -m size=3G -display none -vga none -no-reboot \
+  -serial file:/tmp/opencode/sel4-direct7/ff-fs/logs/boot3.log \
+  -drive file=/tmp/opencode/sel4-direct7/ff-fs/work/img/firefox.img,if=none,id=ffdisk,format=raw,readonly=on \
+  -device virtio-blk-pci,drive=ffdisk,disable-modern=on \
+  -kernel /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99 \
+  -initrd /tmp/opencode/sel4-direct7/ff-fs/work/proj/out/root-task.elf

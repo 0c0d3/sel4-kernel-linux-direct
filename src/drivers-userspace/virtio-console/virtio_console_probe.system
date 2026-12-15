@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  virtio-console PCI probe - Microkit system description (x86_64/pc99).
+
+  One protection domain, no channels, no IRQ, no MMIO mapping.
+  The two <ioport> elements are the whole capability footprint needed
+  for the discovery-only probe:
+
+    id=0  0xCF8-0xCFF  PCI configuration mechanism #1 ports.
+                       Without this cap the PD cannot read PCI config
+                       space at all (seL4_X86_IOPort_Out32/In32 would
+                       fault/fail). It replaces the in-kernel probe's
+                       ring-0 out32()/in32() on the same ports.
+    id=1  0x3F8-0x3FF  COM1 16550 UART, used (polling, via its IOPort
+                       cap) to log the probe result on the serial
+                       line. Set VC_USE_COM1_SERIAL=0 at build time
+                       and this element can be dropped if the log is
+                       sent via microkit_dbg_puts() instead.
+
+  The Microkit tool turns each <ioport> into an seL4_X86_IOPort cap
+  for the PD, issued from the initialiser/rootserver's IOPortControl
+  cap - the same mechanism sel4test uses through its RPC driver
+  (see sel4test/virtio_console_personality.c). No kernel patch is
+  involved; the kernel stays pristine.
+
+  Pattern follows the upstream Microkit example
+  example/x86_64_ioport (PCIe/IOBAR-free, ioport-only PD) in SDK 2.4.0.
+
+  SPDX-License-Identifier: BSD-2-Clause
+-->
+<system>
+    <protection_domain name="virtio_console_probe" priority="100">
+        <program_image path="virtio_console_probe.elf" />
+        <ioport id="0" addr="0xcf8" size="8" setvar_id="pci_ioport_id" setvar_addr="pci_ioport_addr" />
+        <ioport id="1" addr="0x3f8" size="8" setvar_id="serial_ioport_id" setvar_addr="serial_ioport_addr" />
+    </protection_domain>
+</system>

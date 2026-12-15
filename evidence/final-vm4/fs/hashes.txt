@@ -1,0 +1,34 @@
+# FF-FS evidence hashes (sha256)
+
+## kernel (pristine, unchanged)
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+
+## disk image and manifest
+bb5d278948587e920c635e0174cb08f45293e069d74b2b3d6e4068c35a79a51e  /tmp/opencode/sel4-direct7/ff-fs/work/img/firefox.img
+image size: 387682304 bytes
+5f7a5c6cba3926d0ccb83b59f4b85e75646a75a74be0df7f1453ae6b12dbf04b  evidence/final-vm4/fs/firefox.manifest.json
+44e29acb92e52db7791b42a5fefbd0d87c1782b218f5f0a2766b30660f7d939e  evidence/final-vm4/fs/ffread_expected.h
+
+## root task ELF
+daae9f851676c9cab2776891443c4eaaf656a0b9e8807a646624adb837324ab1  /tmp/opencode/sel4-direct7/ff-fs/work/proj/out/root-task.elf
+af1ff106d378eac83ded3a0769f3da28d1ade6ccf6688ee5618e46957666cc14  /tmp/opencode/sel4-direct7/ff-fs/work/repro/work/proj/out/root-task.elf
+
+## delivered sources
+66b2665a9b2748687863c3df897a6ab3c68335ad06a2b2dd411eb1f4d3a5e280  src/firefox-bringup/fs/ff-fs.patch
+4fa533ecca161c16824c921da56af4d49a7772ae85d9b8fc83deb0778779fc23  src/firefox-bringup/fs/build_firefox_img.py
+b9edf60c5f46fd715755135f4e5ef8288257191fd87f15e9ff2eedeae8ae95e6  src/firefox-bringup/fs/run_qemu_fs.sh
+039c207aaee5388db0ca44d4ef3400c2ef52ffe9206674e6f657051cadc4f81b  src/firefox-bringup/fs/guest/ffread.c
+99bed9f443b4e31bf2109772214397a9b314e099e9e3ed27b322cbf63c1cce45  src/firefox-bringup/fs/guest/sha256.c
+ed5fc54fed2312fcc4f97a587ee110fc81b9825a0ab807d92cce544f4002ae80  src/firefox-bringup/fs/guest/sha256.h
+
+## serial logs (full, one per boot cycle)
+31ff2989f328535e177975c520d96964424ed7e4f76ed455c5bc54ba320883e7  evidence/final-vm4/fs/boot1-ioerr-ring-layout.log
+5cd71056f7a733377aa312a05c9c806ca6ed80a5a21108b53fc2db68fab6b4e3  evidence/final-vm4/fs/boot2-enoent-missing-dirs.log
+42a09bdaeca42ee23ef8aefff7b3f0bc536eba10ed22b2506e4bb094491b0c5d  evidence/final-vm4/fs/boot3-pass.log
+63a6296609726fd8ff854c96c34b654fe152bf810d5e795651a7f732afd25142  evidence/final-vm4/fs/boot4-repro-pass.log
+
+## Firefox source files (host truth)
+6e13445d8c5dd1844f529318ecaac5ab79846dfd519dfebf3b36cb02bc7d01f4  /usr/lib/firefox/libxul.so
+621f575eaaf819dd0b18976c6a8a94d1caae95a9c748f4c9058a052395a4d173  /usr/lib/firefox/dependentlibs.list
+c11b3d2d342a33543ca4e80e0ebb586ef9673ee066194fbe7f2c4c7810821efc  src/firefox-bringup/fs/ff-fs-fusion.patch
+46cd8beb5240cf314d14ef710536d9ff22cc38c0330c7fb14f3be47e926337ef  evidence/final-vm4/fs/boot5-delivered-script-pass.log

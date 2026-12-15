@@ -1,0 +1,29 @@
+ENOSYS report -- final boot (qemu-loader-boot.log)
+
+[enosys] lines in final log: 0 (enosys_ret logs first 3 per nr; 0 => no ENOSYS return exercised)
+VMFault lines: 0; UserException lines: 0
+
+Traced syscalls ([disp] sc lines, capped at 3000 in root_main.c) per pid:
+pid 1: 981 traced, distinct [1, 3, 5, 10, 12, 16, 33, 56, 61, 63, 158, 165, 218, 230, 257, 262, 267, 273, 302, 318, 334]
+  1 write x6, 3 close x1, 5 fstat x1, 10 mprotect x1, 12 brk x5, 16 ioctl x1, 33 dup2 x3, 56 clone x3, 61 wait4 x940, 63 uname x1, 158 arch_prctl x1, 165 mount x4, 218 set_tid_address x1, 230 clock_nanosleep x2, 257 openat x1, 262 newfstatat x5, 267 readlinkat x1, 273 set_robust_list x1, 302 prlimit64 x1, 318 getrandom x1, 334 rseq x1
+pid 2: 753 traced, distinct [0, 1, 3, 5, 7, 10, 12, 13, 16, 39, 56, 59, 61, 63, 72, 79, 102, 107, 110, 157, 158, 218, 230, 231, 257, 262, 267, 273, 302, 318, 334]
+  0 read x132, 1 write x154, 3 close x2, 5 fstat x1, 7 poll x142, 10 mprotect x1, 12 brk x5, 13 rt_sigaction x28, 16 ioctl x84, 39 getpid x1, 56 clone x5, 59 execve x1, 61 wait4 x151, 63 uname x1, 72 fcntl x1, 79 getcwd x1, 102 getuid x1, 107 geteuid x10, 110 getppid x1, 157 prctl x1, 158 arch_prctl x1, 218 set_tid_address x1, 230 clock_nanosleep x6, 231 exit_group x1, 257 openat x1, 262 newfstatat x14, 267 readlinkat x1, 273 set_robust_list x2, 302 prlimit64 x1, 318 getrandom x1, 334 rseq x1
+pid 3: 37 traced, distinct [0, 1, 3, 5, 9, 10, 12, 13, 16, 17, 21, 59, 158, 218, 231, 257, 262, 273, 302, 318, 334]
+  0 read x1, 1 write x1, 3 close x1, 5 fstat x2, 9 mmap x6, 10 mprotect x3, 12 brk x3, 13 rt_sigaction x3, 16 ioctl x1, 17 pread64 x2, 21 access x1, 59 execve x1, 158 arch_prctl x1, 218 set_tid_address x1, 231 exit_group x1, 257 openat x3, 262 newfstatat x1, 273 set_robust_list x2, 302 prlimit64 x1, 318 getrandom x1, 334 rseq x1
+pid 4: 38 traced, distinct [0, 1, 3, 5, 9, 10, 12, 13, 16, 17, 21, 59, 63, 158, 218, 231, 257, 262, 273, 302, 318, 334]
+  0 read x1, 1 write x1, 3 close x1, 5 fstat x2, 9 mmap x6, 10 mprotect x3, 12 brk x3, 13 rt_sigaction x3, 16 ioctl x1, 17 pread64 x2, 21 access x1, 59 execve x1, 63 uname x1, 158 arch_prctl x1, 218 set_tid_address x1, 231 exit_group x1, 257 openat x3, 262 newfstatat x1, 273 set_robust_list x2, 302 prlimit64 x1, 318 getrandom x1, 334 rseq x1
+pid 5: 37 traced, distinct [0, 1, 3, 5, 9, 10, 12, 13, 16, 17, 21, 59, 158, 218, 231, 257, 262, 273, 302, 318, 334]
+  0 read x1, 1 write x1, 3 close x1, 5 fstat x2, 9 mmap x6, 10 mprotect x3, 12 brk x3, 13 rt_sigaction x3, 16 ioctl x1, 17 pread64 x2, 21 access x1, 59 execve x1, 158 arch_prctl x1, 218 set_tid_address x1, 231 exit_group x1, 257 openat x3, 262 newfstatat x1, 273 set_robust_list x2, 302 prlimit64 x1, 318 getrandom x1, 334 rseq x1
+pid 6: 26 traced, distinct [1, 5, 10, 12, 13, 16, 39, 59, 63, 158, 218, 231, 267, 273, 302, 318, 334]
+  1 write x3, 5 fstat x1, 10 mprotect x1, 12 brk x5, 13 rt_sigaction x3, 16 ioctl x1, 39 getpid x1, 59 execve x1, 63 uname x1, 158 arch_prctl x1, 218 set_tid_address x1, 231 exit_group x1, 267 readlinkat x1, 273 set_robust_list x2, 302 prlimit64 x1, 318 getrandom x1, 334 rseq x1
+pid 7: 8 traced, distinct [1, 13, 63, 157, 231, 273]
+  1 write x1, 13 rt_sigaction x3, 63 uname x1, 157 prctl x1, 231 exit_group x1, 273 set_robust_list x1
+pid 8: 162 traced, distinct [0, 1, 3, 5, 7, 10, 12, 13, 16, 39, 59, 63, 72, 79, 102, 107, 110, 157, 158, 218, 230, 231, 257, 262, 267, 273, 302, 318, 334]
+  0 read x28, 1 write x39, 3 close x2, 5 fstat x1, 7 poll x30, 10 mprotect x1, 12 brk x5, 13 rt_sigaction x12, 16 ioctl x20, 39 getpid x1, 59 execve x1, 63 uname x1, 72 fcntl x1, 79 getcwd x1, 102 getuid x1, 107 geteuid x2, 110 getppid x1, 157 prctl x1, 158 arch_prctl x1, 218 set_tid_address x1, 230 clock_nanosleep x2, 231 exit_group x1, 257 openat x1, 262 newfstatat x2, 267 readlinkat x1, 273 set_robust_list x2, 302 prlimit64 x1, 318 getrandom x1, 334 rseq x1
+pid 9: 26 traced, distinct [10, 12, 13, 16, 39, 59, 63, 79, 102, 110, 157, 158, 218, 267, 273, 302, 318, 334]
+  10 mprotect x1, 12 brk x5, 13 rt_sigaction x3, 16 ioctl x2, 39 getpid x1, 59 execve x1, 63 uname x1, 79 getcwd x1, 102 getuid x1, 110 getppid x1, 157 prctl x1, 158 arch_prctl x1, 218 set_tid_address x1, 267 readlinkat x1, 273 set_robust_list x2, 302 prlimit64 x1, 318 getrandom x1, 334 rseq x1
+
+Dynamic guests in final boot: pid3=hello_dyn (exit 42), pid4=uname_dyn (exit 7), pid5=hello_nopie ET_EXEC+INTERP (exit 43).
+Distinct nrs exercised by the three dynamic pids (union):
+[0, 1, 3, 5, 9, 10, 12, 13, 16, 17, 21, 59, 63, 158, 218, 231, 257, 262, 273, 302, 318, 334]
+0 read, 1 write, 3 close, 5 fstat, 9 mmap, 10 mprotect, 12 brk, 13 rt_sigaction, 16 ioctl, 17 pread64, 21 access, 59 execve, 63 uname, 158 arch_prctl, 218 set_tid_address, 231 exit_group, 257 openat, 262 newfstatat, 273 set_robust_list, 302 prlimit64, 318 getrandom, 334 rseq

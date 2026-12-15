@@ -1,0 +1,59 @@
+ENOSYS REPORT — final interactive boot (boot90)
+log: /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/final-vm/qemu-dispatcher-boot.log
+sha256: 434d6c60b4251c33c73cc4f7f657ca76910d7b37b141b64a54f092c3cfcdd167
+bytes: 4103203
+
+[enosys] log lines in final boot: 0
+enosys_ret() logs the first 3 occurrences per syscall nr (and counts all);
+zero log lines => enosys_counts[] stayed zero for every nr in this boot.
+
+Distinct syscall nrs observed (from [disp] sc trace, complete: 2662 traced faults < 3000 cap):
+  nr=0 (read) traced=107 enosys=0
+  nr=1 (write) traced=218 enosys=0
+  nr=3 (close) traced=11 enosys=0
+  nr=5 (fstat) traced=9 enosys=0
+  nr=7 (poll) traced=116 enosys=0
+  nr=10 (mprotect) traced=5 enosys=0
+  nr=12 (brk) traced=25 enosys=0
+  nr=13 (rt_sigaction) traced=61 enosys=0
+  nr=16 (ioctl) traced=110 enosys=0
+  nr=33 (dup2) traced=3 enosys=0
+  nr=39 (getpid) traced=3 enosys=0
+  nr=40 (sendfile) traced=2 enosys=0
+  nr=56 (clone) traced=10 enosys=0
+  nr=59 (execve) traced=4 enosys=0
+  nr=61 (wait4) traced=1555 enosys=0
+  nr=63 (uname) traced=5 enosys=0
+  nr=72 (fcntl) traced=2 enosys=0
+  nr=79 (getcwd) traced=2 enosys=0
+  nr=102 (getuid) traced=4 enosys=0
+  nr=104 (getgid) traced=1 enosys=0
+  nr=107 (geteuid) traced=13 enosys=0
+  nr=108 (getegid) traced=1 enosys=0
+  nr=110 (getppid) traced=2 enosys=0
+  nr=115 (getgroups) traced=1 enosys=0
+  nr=157 (prctl) traced=8 enosys=0
+  nr=158 (arch_prctl) traced=5 enosys=0
+  nr=165 (mount) traced=4 enosys=0
+  nr=201 (time) traced=2 enosys=0
+  nr=217 (getdents64) traced=5 enosys=0
+  nr=218 (set_tid_address) traced=5 enosys=0
+  nr=230 (clock_nanosleep) traced=6 enosys=0
+  nr=231 (exit_group) traced=9 enosys=0
+  nr=257 (openat) traced=9 enosys=0
+  nr=262 (newfstatat) traced=305 enosys=0
+  nr=267 (readlinkat) traced=5 enosys=0
+  nr=273 (set_robust_list) traced=14 enosys=0
+  nr=302 (prlimit64) traced=5 enosys=0
+  nr=318 (getrandom) traced=5 enosys=0
+  nr=334 (rseq) traced=5 enosys=0
+
+Total traced syscalls: 2662; distinct: 39
+VMFault pid lines: 0; UserException pid lines: 0
+
+Residual ENOSYS (by construction, not exercised by criterion paths):
+Any nr without a case in syscall_dispatch() falls to enosys_ret() -> -ENOSYS (38), counted+logged.
+Implemented case labels in syscall_core.c: 175 nrs (see src/personality-dispatcher/syscall_core.c).
+Explicit sub-case ENOSYS sites also exist (e.g. clone unsupported flags -> ENOSYS log line
+'clone flags=... not supported -> ENOSYS' + enosys_ret; mremap flag check; fcntl unknown cmd).
+None occurred in the final boot (0 [enosys] lines, 0 clone-ENOSYS lines).

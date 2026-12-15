@@ -1,0 +1,52 @@
+# ff-gecko hashes
+# kernel (pristino, no modificado)
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# ELF entregado (build clean-room desde ff-clock + ff-gecko.patch)
+08d7b9e5145f29ebadca26868fd5fcd519e78604c81805aa4a84032809669204  /tmp/opencode/sel4-direct7/ff-gecko/proj/out/root-task.elf
+# patch
+cc2aae0cd27d08691b64b9eba97d6c5daeea2c38037717de535482fa8085eca2  src/firefox-bringup/gecko/ff-gecko.patch
+# base ff-clock/proj (referencia del diff)
+5c02fe05ae20106fe9e7807860ebf0c4f1164b3b9b52805ac13ee663bfd62646  /tmp/opencode/sel4-direct7/ff-clock/proj/out/root-task.elf
+# evidencia (docs, logs, tools)
+541363affb7c2f5b8fe87b2ed66e07e51bfe4c32c9fcf87b7bdaea9fc033b017  RESULT.md
+2346fac7bc0bda398f8f244efe1d52e7e1462fb3167710625b70a2707482e723  boot-ledger.txt
+ebc621f9a0a4e9bca387ed578225a9b12269ec7ed5d9fff8a01bdcc297f755dc  logs/boot-1.driver.log
+e0810fb60c4bdd32c64de534ee588d9e85eb4855b08aabfa61e4bcdce56e2a4b  logs/boot-2.driver.log
+0866a891a3b1c29230fdb4603dbc84ce8507618a31aeaeccce46f28d0910f87c  logs/boot-3.driver.log
+2444ba575500deb85daaf23d8b2d2e9e0191c021bad0427006be4cc9b76e0ae2  logs/boot-4.driver.log
+447e9dac4c127e66dd10a7c17661c234fec4c203f014a065910df3adff95cffd  logs/boot-5.driver.log
+93e04ff8709fc0e0985414e8ebfec580808d78fa08bc79c054dd17774eba007d  logs/boot-5.symbolized-dump.txt.gz
+d797b0b7ec0bc49f1d25195cd4974ad4fbcd2257e00249d46a494d135686c312  logs/boot-6.driver.log
+f61fa9ee5da3cebb25d38f7125e4fb42ef6312c5221b86e3b33cf91aec7ac79c  logs/boot-7.driver.log
+2af3fc83c203a31371eb9e09c209e266ad261aeb743bd0d05f53905e82656ccf  logs/boot-8.driver.log
+67602b709fc3ae3e2d7638555ed1b11035d40f4d149d4cf5674e6cd4ff919689  logs/boot-9.driver.log
+fd5fc41e98a85e910abc024b15278b24c43ef1a2c5c07f571ba1e4470ca7a18d  logs/gecko-boot-1.log.gz
+47a2d0080360d6faa4b93a5ec1fc3c8c1507069fc29f86638096bed653993b37  logs/gecko-boot-1.log.time
+856596360a21b4fa80a306a0741bad787ddd46313c997a2a618dee0fa5bfbc8f  logs/gecko-boot-2.log.gz
+f7e4b614a00302b8cb430cd2a1b89f0116daa29350fabba3279a3e1aa814236c  logs/gecko-boot-2.log.time
+3aa44b8a498afe027823221708b13fec13154f09141624f3a9e21f9766da70eb  logs/gecko-boot-3.log.gz
+32d6c936e9fc83f782472f30cf7e2d8c352cc658e3f880efebc58cdb2fdd8571  logs/gecko-boot-3.log.time
+f50bff7d0fa7a530ca5c637eea486e5e0b55904c8c00c2ad8fccdfa05c4f1805  logs/gecko-boot-4.log.gz
+1b59231a30682f295b6c82709aca3b5d3ec882c386bd98345be19b26d62866d5  logs/gecko-boot-4.log.time
+41f5de32cebb71c746852ef5e232fe0a290c36629d0c975d215944f98e5fbdfe  logs/gecko-boot-5.log.gz
+09004627541cb7873cf471ad6c105a46ea4dc04b109541d711f997acadde7526  logs/gecko-boot-5.log.time
+0fe2f6411ba97769242387dab7a6e5e8c528d5b1ef012df15bdb4d03d7416109  logs/gecko-boot-6.log.gz
+7d1ee3929e5c788236f5afe307074820d92ad10a5e351d7dcd7d3628e4cb773d  logs/gecko-boot-6.log.time
+931fe56ce6fba04c0dd4cec11301e73894a840b413f967df94b3527393999e18  logs/gecko-boot-7.log.gz
+15820a18876a80db6bf53dabeca05d3863bf0539e7c83b18ffb41e3652645e0a  logs/gecko-boot-7.log.time
+6a64138b170cf942d056c86255d5b8d932425a4fe04057c78c505801d03b5324  logs/gecko-boot-8.log.gz
+ab726af121bb679f992c28d4692887f06919f605c18ee9a7bd1803bd243ff456  logs/gecko-boot-8.log.time
+05710df793d08817d4ae75735849451d1ffd5f693b12a98514ee9d76ae70e17d  logs/gecko-boot-9.log.gz
+45571416b87afe3105e4c34192964454ff9b987a8a1c9f0131282833dc074e88  logs/gecko-boot-9.log.time
+effd453688a65e29ecee2eb79958431f51b93d52785997ee197e295c5beb51b4  tools/analyze_dump.py
+dec8014c649e457a04583191761313b16563478bff8d9be9d321ccfa11444074  tools/analyze_owners.py
+ef322ff028fd3152332bdf7879936b06935785124658f67edc9a4889236d0011  tools/cw2.py
+60f19c57fddaabd53dce96d2e666eef28fd608e6beb4a44e3a796a36189bcd7f  tools/cw3.py
+20eb192af77a709b388b3a3738ad12a8d75a0d8e68520ead5ce6fb0583eeb45e  tools/maps_shim.c
+0136c60e488ec47c2bbfe996c10d579c0260e29673ab631b18440fefdeee98ef  tools/mkpatch-gecko.sh
+94bd60c67b99adbbc10f33b8cc943893592c5cf03464c837d7237ea3fbb0a700  tools/run_boot.sh
+a5bbf0fb2a6a0495a81c6651fae1becab1f06b72611c04f2704aa893a59f2c42  tools/run_boot_url.sh
+ab69a1a6b222b663f44d1ddec224e2a052b89ac9f4881551e8b3dee29f440752  tools/run_gecko.py
+58f7ae0cc3f044978de01f23764a15b4ab3334a5a802da01917269abeba766fd  tools/symbolize.py
+49e0b08c220c1eaf76b09449862fb031eb4d6089da29583eb95ffc322e259074  tools/xref_stall.py
+98d81f01536a31a9a3097d862021bd794909278ebbe5b6b2e13c9242123a52d3  tools/xref_xul.py

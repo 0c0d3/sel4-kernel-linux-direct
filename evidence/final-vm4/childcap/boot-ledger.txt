@@ -1,0 +1,14 @@
+# boot ledger - ff-childcap (presupuesto 12, usados 7)
+# n  ELF sha256                                                    configuración                                              terminal
+1   a1af7dd5aeeeaa8888c1ab6ceb87524f68bc0aac6cecace5ff54d90540188f5c censo [caps] (repro)                                        timeout 1520 s; hijos gfxtest/crashreporter VMFault fs:-0xd8; NewSession sin respuesta
+2   67ab0c127ed4a4dc5bcb7b261f8a6ab416f29e75071d0053a1ff284d2cfd9047 fs_base/gs_base/tid_addr restaurados si exec falla             timeout; hijos salen 127 sin VMFault; NewSession sin respuesta
+3   fee7224b9d5e1016d722fb45b0b2dd1a7bc362abbd8a3d836f01b8001b537628 fork perezoso (snapshot swap)                              timeout; hijo 531 caps; disponibles 1960->2748; NewSession sin respuesta
+4   fee7224b9d5e1016d722fb45b0b2dd1a7bc362abbd8a3d836f01b8001b537628 + services.settings.server="" + MOZ_DISABLE_NONLOCAL_CONNECTIONS=1 timeout; sin cambio; NewSession sin respuesta
+5   cfe40a266f84d54c6b3c321c53ed7fb7391d01f3ae82885c656fb7edf7ef1ee2 + stackwalk del hilo principal en dumps periódicos          timeout; NewSession sin respuesta
+6   cfe40a266f84d54c6b3c321c53ed7fb7391d01f3ae82885c656fb7edf7ef1ee2 + prefs newtab/startup mínimos                               timeout; sin cambio; NewSession sin respuesta
+7   0e3b1e145f835e2b3160d4072005baaa67e3ac0a8ead83b8752413388396d9c4 park de poll infinito 5 ms -> 100 ms                     timeout; sin cambio; NewSession sin respuesta (ciclo descartado)
+8   cfe40a266f84d54c6b3c321c53ed7fb7391d01f3ae82885c656fb7edf7ef1ee2 ELF final, timeout largo 2700 s                             timeout 2720 s; 45 min sin NewSession (no es sólo lentitud)
+
+ELF final del parche = cfe40a266f84d54c6b3c321c53ed7fb7391d01f3ae82885c656fb7edf7ef1ee2 (boots 5 y 6).
+Gates de regresión en todos los boots: hello_dyn=42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0.
+Kernel siempre prístino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a.

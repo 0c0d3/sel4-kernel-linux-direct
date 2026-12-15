@@ -1,0 +1,718 @@
+diff -ruN a/ff_fs.h b/ff_fs.h
+--- a/ff_fs.h	1969-12-31 21:00:00.000000000 -0300
++++ b/ff_fs.h	2026-12-12 14:27:44.963661236 -0300
+@@ -0,0 +1,63 @@
++/* ff_fs.h -- FF-FS on-disk format + root-task API.
++ *
++ * FF-FS is a deliberately simple, read-only, indexed file image served
++ * from a virtio-blk PCI disk by the seL4 root task (userspace driver).
++ * There are NO embedded C arrays for payload files: the root task reads
++ * the index at boot and services open/read/lseek/stat from the disk.
++ *
++ * Layout (little endian, all offsets absolute in the raw image):
++ *
++ *   0x000  struct ff_fs_header (512 bytes)
++ *   0x200  struct ff_fs_entry[count] (512 bytes each)
++ *   data_offset (4096-aligned) file payloads, each 4096-aligned
++ *
++ * The builder (build_firefox_img.py) and the root task must agree on the
++ * sizes below; static asserts in root_main.c enforce the C side.
++ */
++#pragma once
++#include <stdint.h>
++
++#define FF_FS_MAGIC          "FFFSIMG1"
++#define FF_FS_MAGIC_LEN      8
++#define FF_FS_VERSION        1u
++#define FF_FS_ENTRY_SIZE     512u
++#define FF_FS_HEADER_SIZE    512u
++#define FF_FS_PATH_MAX       384u   /* on-disk path field (with NUL) */
++#define FF_FS_NAME_MAX       160u   /* root-task lookup limit (matches core) */
++#define FF_FS_MAX_ENTRIES    512    /* root-task index capacity */
++#define FF_FS_DATA_ALIGN     4096u
++
++struct ff_fs_header {
++    char     magic[FF_FS_MAGIC_LEN]; /* "FFFSIMG1" */
++    uint32_t version;                /* FF_FS_VERSION */
++    uint32_t entry_size;             /* FF_FS_ENTRY_SIZE */
++    uint32_t count;                  /* number of index entries */
++    uint32_t flags;                  /* bit0: payloads 4096-aligned */
++    uint64_t index_offset;           /* 512 */
++    uint64_t data_offset;            /* first payload offset */
++    uint64_t image_size;             /* total raw image bytes */
++    uint8_t  reserved[FF_FS_HEADER_SIZE - 0x30];
++} __attribute__((packed));
++
++struct ff_fs_entry {
++    char     path[FF_FS_PATH_MAX];   /* absolute, leading '/', NUL padded */
++    uint64_t offset;                 /* absolute offset in image */
++    uint64_t size;                   /* file size in bytes */
++    uint32_t mode;                   /* permission bits (0777) */
++    uint32_t type;                   /* FF_FS_TYPE_FILE only, for now */
++    uint32_t reserved0;
++    uint8_t  sha256[32];             /* sha256 of file payload (manifest) */
++    uint8_t  reserved1[FF_FS_ENTRY_SIZE - 0x19c - 32];
++} __attribute__((packed));
++
++#define FF_FS_TYPE_FILE 1u
++
++_Static_assert(sizeof(struct ff_fs_header) == FF_FS_HEADER_SIZE, "ff header size");
++_Static_assert(sizeof(struct ff_fs_entry) == FF_FS_ENTRY_SIZE, "ff entry size");
++
++/* ---- implemented by root_main.c, called from the syscall core ---- */
++int  ff_fs_count(void);
++int  ff_fs_entry(int i, const char **path_out, uint64_t *size_out,
++                 uint32_t *mode_out);
++int  ff_fs_pread(uint32_t id, uint64_t off, void *buf, uint32_t len);
++int  ff_fs_ready(void);
+diff -ruN a/root_main.c b/root_main.c
+--- a/root_main.c	2026-12-12 14:27:44.960976820 -0300
++++ b/root_main.c	2026-12-12 14:27:44.963348943 -0300
+@@ -24,6 +24,7 @@
+ #include <stdint.h>
+ #include <stddef.h>
+ #include "syscall_core.h"
++#include "ff_fs.h"
+ #include "dynld_adapter.h" /* F4 dynamic loader (LD_SO) over F2 primitives */
+ /* W2: F5 userspace network stack (copied from src/network-tls/src/, see
+  * guest-integration/README). Only the wire/stream layers are linked:
+@@ -293,7 +294,7 @@
+ 
+ void plat_log(const char *fmt, ...);
+ /* ---------- untyped allocator ---------- */
+-struct utstate { word cap; uint64_t offset; uint32_t size_bits; int is_device; uint64_t paddr; };
++struct utstate { word cap; uint64_t offset; uint32_t size_bits; int is_device; uint64_t paddr; uint8_t exhausted; };
+ static struct utstate uts[230];
+ static int nuts;
+ /* Retype semantics (kernel src/object/untyped.c):
+@@ -306,24 +307,31 @@
+ static int alloc_object(word type, word size_bits, word *slot_out)
+ {
+     uint64_t need = 1ULL << size_bits;
+-    for (int i = 0; i < nuts; i++) {
+-        if (uts[i].is_device) continue;
+-        uint64_t total = 1ULL << uts[i].size_bits;
+-        uint64_t off = (uts[i].offset + need - 1) & ~(need - 1);
+-        if (off + need > total) continue;
+-        word slot = slot_alloc();
+-        if (!slot) return -100;
+-        word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
+-        word rootc = ROOT_CNODE_CAP;
+-        int e = invoke(uts[i].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
+-        if (e == 0) { uts[i].offset = off + need; *slot_out = slot; return 0; }
+-        if (e == 10 /*seL4_NotEnoughMemory*/ && uts[i].offset != 0) {
+-            /* kernel may have reset watermark (no children): resync and retry once */
+-            uts[i].offset = 0;
+-            e = invoke(uts[i].cap, 1, mrs, 6, &rootc, 1, 0);
+-            if (e == 0) { uts[i].offset = need; *slot_out = slot; return 0; }
++    for (int pass = 0; pass < 2; pass++) {
++        for (int i = 0; i < nuts; i++) {
++            if (uts[i].is_device || uts[i].exhausted) continue;
++            uint64_t total = 1ULL << uts[i].size_bits;
++            uint64_t off = (uts[i].offset + need - 1) & ~(need - 1);
++            if (off + need > total) { uts[i].exhausted = 1; continue; }
++            word slot = slot_alloc();
++            if (!slot) return -100;
++            word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
++            word rootc = ROOT_CNODE_CAP;
++            int e = invoke(uts[i].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
++            if (e == 0) { uts[i].offset = off + need; *slot_out = slot; return 0; }
++            if (e == 10 /*seL4_NotEnoughMemory*/ && uts[i].offset != 0) {
++                /* kernel may have reset watermark (no children): resync and retry once */
++                uts[i].offset = 0;
++                e = invoke(uts[i].cap, 1, mrs, 6, &rootc, 1, 0);
++                if (e == 0) { uts[i].offset = need; *slot_out = slot; return 0; }
++            }
++            slot_free(slot);
++            uts[i].exhausted = 1;   /* full (children alive): don't retry every alloc */
+         }
+-        slot_free(slot);
++        /* second chance: children of an exhausted untyped may have been freed */
++        int any = 0;
++        for (int i = 0; i < nuts; i++) if (uts[i].exhausted) { uts[i].exhausted = 0; any = 1; }
++        if (!any) break;
+     }
+     plat_log("[disp] alloc_object FAILED type=%lu sizebits=%lu slots_used_cursor=%lu free_n=%d\n", type, size_bits, slot_cursor, slot_free_n);
+     return -101;
+@@ -1631,7 +1639,12 @@
+     if (e) { LOG("[disp] exec pid=%d path=%s resolve err=%d\n", p->pid, path, e); return e; }
+     const unsigned char *data; uint32_t len;
+     if (dyn) { data = dyn->data; len = dyn->len; } else { data = node->data; len = node->len; }
+-    if (!data) return -2;
++    if (!data) {
++        if (node && node->ff_id)
++            LOG("[disp] exec %s: FF-FS disk file (id=%u) needs file-backed mmap/exec; ff_fs_pread(0..%lu) interface ready\n",
++                norm, node->ff_id, (unsigned long)node->len);
++        return -2;
++    }
+     /* save fd table is in p (untouched by loader); cloexec fds closed by core before call */
+     /* Dynamic guest (ET_DYN, or ET_EXEC with PT_INTERP): hand over to the
+        F4 loader in LD_SO mode. It preloads main + PT_INTERP + the
+@@ -2639,6 +2652,416 @@
+     LOG("[gfx] === probe done ===\n");
+ }
+ 
++/* ---------- FF-FS: virtio-blk PCI legacy, read-only, userspace ----------
++ * Driver model: virtio 0.9.5 legacy PCI (I/O BAR0, queue PFN register),
++ * selected in QEMU with `-device virtio-blk-pci,disable-modern=on`
++ * (device id 0x1001). No IRQ: the driver polls the used ring. DMA frames
++ * are ordinary RAM Pages retyped from the bootinfo untyped list, mapped
++ * in the root vspace, physical addresses obtained with PageGetAddress.
++ *
++ * Queue memory: legacy QEMU derives avail = desc + 16*qsize and
++ * used = align(avail + 6 + 2*qsize, 4096). With the device-mandated
++ * qsize=256 that is desc|avail|used = 3 consecutive 4K pages (qsize<=128
++ * needs 2). ff_alloc_queue_pages() retypes pages until it observes a run
++ * of `want` physically consecutive pages and uses that run.
++ */
++#define FF_DMA_VA        0x9500000000ULL  /* 64 KiB window in root vspace  */
++#define FF_QUEUE_VA      (FF_DMA_VA + 0x0000)
++#define FF_REQ_VA        (FF_DMA_VA + 0x8000)
++#define FF_STATUS_VA     (FF_DMA_VA + 0x9000)
++#define FF_MAX_CHUNK     3584u            /* 7 sectors: hdr(16)+data in 4K */
++#define FF_MAX_ENTRIES   FF_FS_MAX_ENTRIES
++
++struct ffent {
++    uint64_t off;
++    uint64_t size;
++    uint32_t mode;
++    char path[FF_FS_NAME_MAX];
++};
++
++static word ff_ioport_cap;
++static uint32_t ff_bar_io;
++static int ff_ready;
++static uint16_t ff_qsize;
++static uint16_t ff_avail_idx;
++static uint64_t ff_capacity_sectors;
++static uint64_t ff_image_bytes;
++static int ff_entry_count;
++static struct ffent ff_entries[FF_MAX_ENTRIES];
++static unsigned char ff_index_raw[FF_MAX_ENTRIES * FF_FS_ENTRY_SIZE];
++static volatile unsigned char *ff_desc, *ff_avail, *ff_used;
++static volatile unsigned char *ff_req, *ff_status;
++static uint64_t ff_desc_pa, ff_req_pa, ff_status_pa;
++
++static int ff_map_ram_page(uint64_t va, word *slot_out, uint64_t *pa_out)
++{
++    word slot = 0;
++    int e = alloc_object(8 /*Page*/, 12, &slot);
++    if (e) { LOG("[fffs] alloc RAM page err=%d va=%lx\n", e, va); return e; }
++    uint64_t pa = 0;
++    e = page_get_addr(slot, &pa);
++    if (e) { LOG("[fffs] GetAddress err=%d slot=%lu\n", e, slot); return e; }
++    e = ensure_tables(&root_vspace_holder, va);
++    if (e) { LOG("[fffs] ensure_tables err=%d va=%lx\n", e, va); return e; }
++    word caps[1] = { ROOT_VSPACE_CAP };
++    word mrs[3] = { va, 15, 0 };
++    word out[4];
++    e = invoke(slot, 39 /*PageMap*/, mrs, 3, caps, 1, out);
++    if (e) { LOG("[fffs] PageMap err=%d va=%lx pa=%lx\n", e, va, pa); return e; }
++    if (slot_out) *slot_out = slot;
++    if (pa_out) *pa_out = pa;
++    return 0;
++}
++
++static void ff_zero_page(uint64_t va)
++{
++    volatile unsigned char *p = (volatile unsigned char *)(uintptr_t)va;
++    for (int i = 0; i < 4096; i++) p[i] = 0;
++}
++
++static int ff_io_in8(uint32_t off, int *v)  { return io_in8c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out8(uint32_t off, int v)  { return io_out8c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_in16(uint32_t off, uint32_t *v) { return io_in16c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out16(uint32_t off, uint32_t v) { return io_out16c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_in32(uint32_t off, uint32_t *v) { return io_in32c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out32(uint32_t off, uint32_t v) { return io_out32c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++
++/* Locate the transitional virtio-blk device. Modern-only devices
++ * (0x1042 / memory BAR0) are reported explicitly: this driver is legacy
++ * on purpose, see README. */
++static int ff_pci_find(int *dev_out, int *fn_out, uint32_t *bar0_out)
++{
++    int modern_dev = -1, modern_fn = -1;
++    uint32_t modern_bar = 0;
++    for (int dev = 0; dev < 32; dev++) {
++        for (int fn = 0; fn < 8; fn++) {
++            uint32_t id = pci_rd32(dev, fn, 0x00);
++            uint16_t vendor = (uint16_t)id, device = (uint16_t)(id >> 16);
++            if (vendor != 0x1af4) continue;
++            if (device != 0x1001 && device != 0x1042) continue;
++            uint32_t bar0 = pci_rd32(dev, fn, 0x10);
++            uint32_t cls = pci_rd32(dev, fn, 0x08);
++            LOG("[fffs] PCI %02x:%02x vendor=%04x device=%04x class=%06x BAR0=%08x\n",
++                dev, fn, vendor, device, cls >> 8, bar0);
++            if (device == 0x1001 && (bar0 & 1)) {
++                *dev_out = dev; *fn_out = fn; *bar0_out = bar0; return 0;
++            }
++            if (device == 0x1042 || !(bar0 & 1)) {
++                modern_dev = dev; modern_fn = fn; modern_bar = bar0;
++            }
++        }
++    }
++    if (modern_dev >= 0) {
++        LOG("[fffs] BLOCKED: modern-only virtio-blk %02x:%02x.%d BAR0=%08x; this driver implements legacy "
++            "(use -device virtio-blk-pci,disable-modern=on)\n", modern_dev, modern_fn, modern_bar);
++    } else {
++        LOG("[fffs] BLOCKED: no virtio-blk PCI device (vendor 1af4 device 1001) found\n");
++    }
++    return -1;
++}
++
++/* Retype pages until a run of `want` physically consecutive pages is
++ * observed. Legacy virtio derives avail/used from the descriptor page
++ * address, so physical contiguity of the whole ring area is mandatory.
++ * Fills slots/pas/vas[0..want-1]; earlier pages of the run are leaked
++ * (documented: at most 16 pages are retyped here). */
++static int ff_alloc_queue_pages(int want, word *slots, uint64_t *pas, uint64_t *vas)
++{
++    uint64_t rpa[16], rva[16];
++    word rsl[16];
++    int n = 0, run = 0;
++    for (int i = 0; i < 16; i++) {
++        uint64_t va = FF_QUEUE_VA + (uint64_t)i * 0x1000;
++        int e = ff_map_ram_page(va, &rsl[n], &rpa[n]);
++        if (e) return e;
++        rva[n] = va; n++;
++        if (n >= 2 && rpa[n - 1] == rpa[n - 2] + 4096) run++; else run = 1;
++        if (run >= want) {
++            int base = n - want;
++            for (int k = 0; k < want; k++) {
++                slots[k] = rsl[base + k]; pas[k] = rpa[base + k]; vas[k] = rva[base + k];
++            }
++            if (base > 0) LOG("[fffs] queue run found after %d pages (earlier %d leaked)\n", n, base);
++            return 0;
++        }
++    }
++    LOG("[fffs] BLOCKED: no physically contiguous run of %d pages after 16 allocations\n", want);
++    return -2;
++}
++
++static int ff_virtio_read(uint64_t sector, uint32_t nsec)
++{
++    if (!ff_ready) return -1;
++    if (nsec == 0 || nsec > 7) return -2;
++    if (sector + nsec > ff_capacity_sectors) {
++        LOG("[fffs] read past capacity sector=%lu nsec=%u cap=%lu\n", sector, nsec, ff_capacity_sectors);
++        return -3;
++    }
++    uint32_t len = nsec * 512u;
++
++    *(volatile uint32_t *)(ff_req + 0) = 0; /* VIRTIO_BLK_T_IN */
++    *(volatile uint32_t *)(ff_req + 4) = 0; /* ioprio */
++    *(volatile uint64_t *)(ff_req + 8) = sector;
++    *ff_status = 0xff;
++
++    volatile unsigned char *d0 = ff_desc + 0;
++    volatile unsigned char *d1 = ff_desc + 16;
++    volatile unsigned char *d2 = ff_desc + 32;
++    *(volatile uint64_t *)(d0 + 0) = ff_req_pa;
++    *(volatile uint32_t *)(d0 + 8) = 16;
++    *(volatile uint16_t *)(d0 + 12) = 1; /* NEXT */
++    *(volatile uint16_t *)(d0 + 14) = 1;
++    *(volatile uint64_t *)(d1 + 0) = ff_req_pa + 16;
++    *(volatile uint32_t *)(d1 + 8) = len;
++    *(volatile uint16_t *)(d1 + 12) = 3; /* NEXT|WRITE */
++    *(volatile uint16_t *)(d1 + 14) = 2;
++    *(volatile uint64_t *)(d2 + 0) = ff_status_pa;
++    *(volatile uint32_t *)(d2 + 8) = 1;
++    *(volatile uint16_t *)(d2 + 12) = 2; /* WRITE */
++    *(volatile uint16_t *)(d2 + 14) = 0;
++
++    uint16_t slot = (uint16_t)(ff_avail_idx % ff_qsize);
++    *(volatile uint16_t *)(ff_avail + 4 + (size_t)slot * 2) = 0; /* desc 0 */
++    __sync_synchronize();
++    ff_avail_idx++;
++    *(volatile uint16_t *)(ff_avail + 2) = ff_avail_idx;
++    __sync_synchronize();
++    ff_io_out16(0x10, 0); /* notify queue 0 */
++
++    uint16_t want = ff_avail_idx;
++    int done = 0;
++    for (long spin = 0; spin < 20000000L; spin++) {
++        __sync_synchronize();
++        uint16_t uidx = *(volatile uint16_t *)(ff_used + 2);
++        if (uidx == want) { done = 1; break; }
++        if ((spin & 0xffff) == 0) plat_yield();
++    }
++    int isr = 0;
++    ff_io_in8(0x13, &isr); /* read-to-clear ISR */
++    if (!done) {
++        uint32_t st = 0; int sr = 0;
++        ff_io_in8(0x12, (int *)&st);
++        LOG("[fffs] virtio TIMEOUT sector=%lu nsec=%u used_idx=%u want=%u status=%02x isr=%02x\n",
++            sector, nsec, *(volatile uint16_t *)(ff_used + 2), want, st, isr);
++        return -4;
++    }
++    if (*ff_status != 0) {
++        LOG("[fffs] virtio request error sector=%lu nsec=%u status=%02x\n", sector, nsec, *ff_status);
++        return -5;
++    }
++    return 0;
++}
++
++/* Read arbitrary image bytes through a 4 KiB DMA page (memcpy out). */
++static int ff_disk_read(uint64_t off, void *buf, uint32_t len)
++{
++    unsigned char *p = (unsigned char *)buf;
++    volatile unsigned char *data = ff_req + 16;
++    while (len) {
++        uint64_t sector = off >> 9;
++        uint32_t secoff = (uint32_t)(off & 511);
++        if (secoff == 0 && len >= 512) {
++            uint32_t nsec = len >> 9;
++            if (nsec > 7) nsec = 7;
++            if (ff_virtio_read(sector, nsec)) return -1;
++            uint32_t n = nsec << 9;
++            for (uint32_t i = 0; i < n; i++) p[i] = data[i];
++            p += n; off += n; len -= n;
++        } else {
++            if (ff_virtio_read(sector, 1)) return -1;
++            uint32_t n = 512 - secoff;
++            if (n > len) n = len;
++            for (uint32_t i = 0; i < n; i++) p[i] = data[secoff + i];
++            p += n; off += n; len -= n;
++        }
++    }
++    return 0;
++}
++
++static int ff_load_index(void)
++{
++    struct ff_fs_header h;
++    if (ff_disk_read(0, &h, sizeof(h))) { LOG("[fffs] BLOCKED: cannot read image header\n"); return -1; }
++    char mg[9];
++    for (int i = 0; i < 8; i++) mg[i] = h.magic[i];
++    mg[8] = 0;
++    if (memcmp(h.magic, FF_FS_MAGIC, FF_FS_MAGIC_LEN)) {
++        LOG("[fffs] BLOCKED: bad magic %s\n", mg); return -2;
++    }
++    LOG("[fffs] image header magic=%s version=%u entry_size=%u count=%u flags=%x index_off=%lu data_off=%lu size=%lu\n",
++        mg, h.version, h.entry_size, h.count, h.flags, h.index_offset, h.data_offset, h.image_size);
++    if (h.version != FF_FS_VERSION || h.entry_size != FF_FS_ENTRY_SIZE) {
++        LOG("[fffs] BLOCKED: unsupported version/entry_size\n"); return -3;
++    }
++    if (h.count == 0 || h.count > FF_MAX_ENTRIES) {
++        LOG("[fffs] BLOCKED: count %u outside 1..%d\n", h.count, FF_MAX_ENTRIES); return -4;
++    }
++    if (h.image_size > ff_capacity_sectors * 512ULL) {
++        LOG("[fffs] BLOCKED: header image_size=%lu > disk capacity=%lu\n",
++            h.image_size, ff_capacity_sectors * 512ULL); return -5;
++    }
++    uint32_t isz = h.count * FF_FS_ENTRY_SIZE;
++    if (h.index_offset > h.image_size || isz > h.image_size - h.index_offset) {
++        LOG("[fffs] BLOCKED: index [%lu,+%u) outside image %lu\n", h.index_offset, isz, h.image_size);
++        return -6;
++    }
++    if (ff_disk_read(h.index_offset, ff_index_raw, isz)) {
++        LOG("[fffs] BLOCKED: cannot read index (%u bytes)\n", isz); return -7;
++    }
++    ff_image_bytes = h.image_size;
++    ff_entry_count = 0;
++    uint64_t total = 0;
++    for (uint32_t i = 0; i < h.count; i++) {
++        struct ff_fs_entry *e = (struct ff_fs_entry *)(void *)(ff_index_raw + (size_t)i * FF_FS_ENTRY_SIZE);
++        if (e->type != FF_FS_TYPE_FILE) {
++            LOG("[fffs] warn: entry %u type=%u skipped\n", i, e->type); continue;
++        }
++        int nul = 0;
++        for (uint32_t k = 0; k < FF_FS_PATH_MAX; k++) if (e->path[k] == 0) { nul = 1; break; }
++        if (!nul) { LOG("[fffs] warn: entry %u unterminated path skipped\n", i); continue; }
++        if (e->offset > ff_image_bytes || e->size > ff_image_bytes - e->offset) {
++            LOG("[fffs] warn: entry %u %s bad range off=%lu size=%lu\n", i, e->path, e->offset, e->size);
++            continue;
++        }
++        const char *path = e->path;
++        while (*path == '/') path++;
++        uint64_t plen = strlen(path);
++        if (!plen || plen >= FF_FS_NAME_MAX) {
++            LOG("[fffs] warn: entry %u path len %lu unsupported, skipped\n", i, plen); continue;
++        }
++        if (ff_entry_count >= FF_MAX_ENTRIES) break;
++        struct ffent *fe = &ff_entries[ff_entry_count];
++        fe->off = e->offset;
++        fe->size = e->size;
++        fe->mode = e->mode & 0777u;
++        for (uint64_t k = 0; k <= plen; k++) fe->path[k] = path[k];
++        ff_entry_count++;
++        total += e->size;
++    }
++    LOG("[fffs] index parsed: %d/%u files, %lu payload bytes\n", ff_entry_count, h.count, total);
++    for (int i = 0; i < ff_entry_count && i < 6; i++)
++        LOG("[fffs] entry[%d] %s off=%lu size=%lu mode=%x\n", i, ff_entries[i].path,
++            ff_entries[i].off, ff_entries[i].size, ff_entries[i].mode);
++    return 0;
++}
++
++static int ff_hw_init(void)
++{
++    int dev = -1, fn = -1;
++    uint32_t bar0 = 0;
++    if (ff_pci_find(&dev, &fn, &bar0)) return -1;
++    uint32_t cmd = pci_rd32(dev, fn, 0x04);
++    pci_wr32(dev, fn, 0x04, (cmd & 0xffff0000u) | ((cmd & 0xffffu) | 0x7u)); /* IO|MEM|BME */
++    LOG("[fffs] PCI cmd before=%08x after=%08x\n", cmd, pci_rd32(dev, fn, 0x04));
++    ff_bar_io = bar0 & ~3u;
++    int e = issue_ioport_range(ff_bar_io, ff_bar_io + 0x3f, &ff_ioport_cap, "fffs-virtio-blk");
++    if (e) { LOG("[fffs] BLOCKED: IOPort issue [%x,%x] err=%d\n", ff_bar_io, ff_bar_io + 0x3f, e); return -2; }
++
++    /* reset */
++    ff_io_out8(0x12, 0);
++    int st = -1;
++    for (int i = 0; i < 1000000; i++) {
++        st = -1; ff_io_in8(0x12, &st);
++        if (st == 0) break;
++        if ((i & 0x3fff) == 0) plat_yield();
++    }
++    LOG("[fffs] status after reset=%d (want 0)\n", st);
++    ff_io_out8(0x12, 1); /* ACK */
++    ff_io_out8(0x12, 3); /* ACK|DRIVER */
++
++    uint32_t feat0 = 0, feat1 = 0;
++    ff_io_in32(0x00, &feat0);
++    ff_io_in32(0x04, &feat1);
++    LOG("[fffs] device features lo=%08x hi=%08x (guest offers 0)\n", feat0, feat1);
++    ff_io_out32(0x04, 0); /* guest features */
++
++    ff_io_out16(0x0e, 0); /* queue select 0 */
++    uint32_t qsz = 0;
++    ff_io_in16(0x0c, &qsz);
++    LOG("[fffs] queue0 device size=%u (legacy: read-only)\n", qsz);
++    if (qsz < 2) { LOG("[fffs] BLOCKED: queue size %u\n", qsz); return -3; }
++    /* Legacy QueueNum is device-determined; do NOT try to shrink it:
++     * the ring layout below depends on the real qsize. */
++    ff_qsize = (uint16_t)qsz;
++
++    uint32_t avail_off = (uint32_t)ff_qsize * 16u;
++    uint32_t used_off = (avail_off + 6u + 2u * (uint32_t)ff_qsize + 4095u) & ~4095u;
++    int qpages = (int)(used_off / 4096u) + 1;
++    word qslots[8]; uint64_t qpas[8], qvas[8];
++    if (qpages > 8) { LOG("[fffs] BLOCKED: qsize %u needs %d pages\n", ff_qsize, qpages); return -3; }
++    e = ff_alloc_queue_pages(qpages, qslots, qpas, qvas);
++    if (e) return e;
++    ff_desc_pa = qpas[0];
++    ff_desc = (volatile unsigned char *)(uintptr_t)qvas[0];
++    ff_avail = (volatile unsigned char *)(uintptr_t)(qvas[0] + avail_off);
++    ff_used = (volatile unsigned char *)(uintptr_t)(qvas[0] + used_off);
++    LOG("[fffs] queue qsize=%u pages=%d desc pa=%lx va=%lx avail_off=%u used_off=%u used pa=%lx va=%lx\n",
++        ff_qsize, qpages, qpas[0], qvas[0], avail_off, used_off,
++        qpas[0] + used_off, qvas[0] + used_off);
++    for (int i = 0; i < qpages; i++) ff_zero_page(qvas[i]);
++
++    word sr = 0, ss = 0;
++    e = ff_map_ram_page(FF_REQ_VA, &sr, &ff_req_pa); if (e) return e;
++    e = ff_map_ram_page(FF_STATUS_VA, &ss, &ff_status_pa); if (e) return e;
++    ff_req = (volatile unsigned char *)(uintptr_t)FF_REQ_VA;
++    ff_status = (volatile unsigned char *)(uintptr_t)FF_STATUS_VA;
++    ff_zero_page(FF_REQ_VA);
++    ff_zero_page(FF_STATUS_VA);
++    LOG("[fffs] dma req_pa=%lx status_pa=%lx\n", ff_req_pa, ff_status_pa);
++
++    ff_io_out32(0x08, (uint32_t)(ff_desc_pa >> 12)); /* legacy queue PFN */
++    ff_io_out8(0x12, 7); /* ACK|DRIVER|DRIVER_OK */
++    int st2 = -1; ff_io_in8(0x12, &st2);
++    LOG("[fffs] status after DRIVER_OK=%02x\n", st2);
++
++    uint32_t cap_lo = 0, cap_hi = 0;
++    ff_io_in32(0x14, &cap_lo);
++    ff_io_in32(0x18, &cap_hi);
++    ff_capacity_sectors = ((uint64_t)cap_hi << 32) | cap_lo;
++    LOG("[fffs] capacity sectors=%lu bytes=%lu\n", ff_capacity_sectors, ff_capacity_sectors * 512ULL);
++    if (!ff_capacity_sectors) { LOG("[fffs] BLOCKED: zero capacity\n"); return -4; }
++
++    ff_ready = 1;
++    if (ff_load_index()) { ff_ready = 0; return -5; }
++    LOG("[fffs] READY (legacy virtio-blk, polling, read-only) entries=%d image=%lu bytes\n",
++        ff_entry_count, ff_image_bytes);
++    return 0;
++}
++
++static void ff_probe_boot(void)
++{
++    LOG("[fffs] === probe start (virtio-blk legacy read-only) ===\n");
++    if (!pci_ioport_cap) { LOG("[fffs] BLOCKED: no PCI config IOPort cap\n"); return; }
++    int e = ff_hw_init();
++    if (e) LOG("[fffs] init FAILED err=%d (FF-FS unavailable; guest test will report)\n", e);
++}
++
++/* ---- API used by the syscall core (syscall_core.c) ---- */
++int ff_fs_count(void) { return ff_ready ? ff_entry_count : 0; }
++
++int ff_fs_entry(int i, const char **path_out, uint64_t *size_out, uint32_t *mode_out)
++{
++    if (!ff_ready || i < 0 || i >= ff_entry_count) return -1;
++    if (path_out) *path_out = ff_entries[i].path;
++    if (size_out) *size_out = ff_entries[i].size;
++    if (mode_out) *mode_out = ff_entries[i].mode;
++    return 0;
++}
++
++int ff_fs_pread(uint32_t id, uint64_t off, void *buf, uint32_t len)
++{
++    if (!ff_ready || id >= (uint32_t)ff_entry_count) return -1;
++    struct ffent *e = &ff_entries[id];
++    if (off >= e->size) return 0;
++    uint64_t n = len;
++    if (n > e->size - off) n = e->size - off;
++    if (n == 0) return 0;
++    if (ff_disk_read(e->off + off, buf, (uint32_t)n)) return -1;
++    return (int)n;
++}
++
++int ff_fs_ready(void) { return ff_ready; }
++
+ /* ---------- boot / main loop ---------- */
+ static void *find_bootinfo(uint64_t init_rsp)
+ {
+@@ -2768,6 +3191,7 @@
+     issue_ioport_range(0x1ce, 0x1d0, &vbe_ioport_cap, "bochs-vbe");
+     issue_ioport_range(0x60, 0x64, &ps2_ioport_cap, "ps2");
+     gfx_probe_boot();
++    ff_probe_boot();
+     /* W2: reserve contiguous DMA for virtio-net NOW, before any guest object
+      * allocations fragment the slot/untyped space (nonfatal if it fails). */
+     plat_net_reserve_dma();
+diff -ruN a/syscall_core.c b/syscall_core.c
+--- a/syscall_core.c	2026-12-12 14:27:44.961158721 -0300
++++ b/syscall_core.c	2026-12-12 14:27:44.963505742 -0300
+@@ -32,6 +32,8 @@
+ 
+ #include "syscall_names.h"
+ 
++#include "ff_fs.h"
++
+ 
+ 
+ /* errno (Linux x86_64) */
+@@ -225,7 +227,68 @@
+ 
+ static unsigned char bounce[4096];
+ 
++/* FF-FS: files served from the virtio-blk image. The root task parses
++ * the image index before core_init(); here we materialize one static
++ * ramnode per file so open/stat/lseek/read reuse the normal paths.
++ * Regular-file reads are redirected to ff_fs_pread() when ff_id != 0. */
++#define FF_NODE_MAX FF_FS_MAX_ENTRIES
++static struct ramnode ff_ramnodes[FF_NODE_MAX];
++static char ff_ramnode_paths[FF_NODE_MAX][FF_FS_NAME_MAX];
++static int ff_ramnode_count;
+ 
++static int ff_have_path(const char *path)
++{
++    for (unsigned i = 0; i < ramfs_nodes_count; i++)
++        if (!xs_strcmp(ramfs_nodes[i].path, path)) return 1;
++    for (int i = 0; i < ff_ramnode_count; i++)
++        if (!xs_strcmp(ff_ramnodes[i].path, path)) return 1;
++    return 0;
++}
++
++static void ff_add_node(const char *path, uint32_t type, uint64_t size,
++                        uint32_t mode, uint32_t ff_id)
++{
++    if (ff_ramnode_count >= FF_NODE_MAX) return;
++    struct ramnode *nd = &ff_ramnodes[ff_ramnode_count];
++    xs_strncpy(ff_ramnode_paths[ff_ramnode_count], path, FF_FS_NAME_MAX - 1);
++    ff_ramnode_paths[ff_ramnode_count][FF_FS_NAME_MAX - 1] = 0;
++    nd->path = ff_ramnode_paths[ff_ramnode_count];
++    nd->type = type;
++    nd->data = 0;                 /* not embedded */
++    nd->len = (uint32_t)size;
++    nd->target = "";
++    nd->maj = nd->minor = 0;
++    nd->mode = mode & 0777u;
++    nd->ino = 300000 + (uint64_t)ff_ramnode_count;
++    nd->ff_id = ff_id;            /* 0 for synthesized dirs */
++    ff_ramnode_count++;
++}
++
++static void ff_register_nodes(void)
++{
++    ff_ramnode_count = 0;
++    int n = ff_fs_count();
++    if (n < 0) n = 0;
++    if (n > FF_NODE_MAX) n = FF_NODE_MAX;
++    for (int i = 0; i < n; i++) {
++        const char *p = 0; uint64_t sz = 0; uint32_t mode = 0;
++        if (ff_fs_entry(i, &p, &sz, &mode)) continue;
++        if (!p || xs_strlen(p) >= FF_FS_NAME_MAX) continue;
++        if (sz > 0xffffffffULL) continue; /* ramnode.len is u32 */
++        /* the image carries files only: synthesize missing parent dirs */
++        char pfx[FF_FS_NAME_MAX];
++        uint64_t plen = xs_strlen(p);
++        for (uint64_t k = 1; k < plen && k < FF_FS_NAME_MAX; k++) {
++            if (p[k] != '/') continue;
++            for (uint64_t j = 0; j < k; j++) pfx[j] = p[j];
++            pfx[k] = 0;
++            if (!ff_have_path(pfx)) ff_add_node(pfx, NODE_DIR, 0, 0755, 0);
++        }
++        ff_add_node(p, NODE_FILE, sz, mode, (uint32_t)i + 1); /* 1-based ff id */
++    }
++    plat_log("[core] ff nodes=%d (disk-backed files + synthesized dirs, no embedded arrays)\n",
++             ff_ramnode_count);
++}
+ 
+ static int node_lookup_raw(const char *path_nolead, const struct ramnode **node_out, struct dynnode **dyn_out)
+ 
+@@ -235,6 +298,10 @@
+ 
+         if (!xs_strcmp(ramfs_nodes[i].path, path_nolead)) { *node_out = &ramfs_nodes[i]; *dyn_out = 0; return 0; }
+ 
++    for (int i = 0; i < ff_ramnode_count; i++)
++
++        if (!xs_strcmp(ff_ramnodes[i].path, path_nolead)) { *node_out = &ff_ramnodes[i]; *dyn_out = 0; return 0; }
++
+     for (int i = 0; i < MAX_DYN_NODES; i++)
+ 
+         if (dyn_nodes[i].used && !xs_strcmp(dyn_nodes[i].path, path_nolead)) { *node_out = 0; *dyn_out = &dyn_nodes[i]; return 0; }
+@@ -697,6 +764,8 @@
+ 
+     dyn_pool_used = 0;
+ 
++    ff_register_nodes();
++
+     plat_log("[core] ramfs nodes=%u dyn=%d openfiles=%d\n", ramfs_nodes_count, MAX_DYN_NODES, MAX_OPENFILES);
+ 
+ }
+@@ -866,6 +935,30 @@
+ 
+     case FD_REG: {
+ 
++        if (of->node && of->node->ff_id) {
++
++            /* FF-FS disk-backed regular file (no embedded data). */
++
++            uint64_t total = of->node->len;
++
++            if (of->pos >= total) return 0;
++
++            uint64_t avail = total - of->pos;
++
++            uint64_t n = len < avail ? len : avail;
++
++            if (!n) return 0;
++
++            int r = ff_fs_pread(of->node->ff_id - 1, of->pos, buf, (uint32_t)n);
++
++            if (r < 0) { *err_out = -ERR_IO; return -1; }
++
++            of->pos += (uint64_t)r;
++
++            return r;
++
++        }
++
+         const unsigned char *data = node_data_of(of->node, of->dyn);
+ 
+         uint64_t total = node_len_of(of->node, of->dyn);
+diff -ruN a/syscall_core.h b/syscall_core.h
+--- a/syscall_core.h	2026-12-12 14:27:44.961279401 -0300
++++ b/syscall_core.h	2026-12-12 14:27:44.963616401 -0300
+@@ -35,6 +35,7 @@
+     uint32_t maj, minor;
+     uint32_t mode;             /* permission bits only */
+     uint64_t ino;
++    uint32_t ff_id;            /* 0 = not FF-FS; else FF entry index + 1 */
+ };
+ 
+ #define MAX_DYN_NODES 96

@@ -1,0 +1,93 @@
+== verification checks (TAREA C2) 2026-12-12T08:31:33-03:00 ==
+checker: evidence/verify-iso2/check-config.sh sha256 593479553524c345aaaff9305b0cbfde79db791e80fc71eb7b477029b01741e6  evidence/verify-iso2/check-config.sh
+--- first-build-pristine-prebuilt ---
+gen=/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/kernel-gen_config.h
+settings=/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/build-settings.txt
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: CMAKE_BUILD_TYPE=Debug
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+exit=1
+--- A1-build-off ---
+gen=/tmp/opencode/sel4-direct/kernel/work-src/build-off/gen_config/kernel/gen_config.h
+settings=/tmp/opencode/sel4-direct/kernel/work-src/build-off/CMakeCache.txt
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_IOMMU enabled (device address translation is an unverified feature)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: KernelIOMMU=ON
+DISQUALIFIER	build-settings: KernelVerificationBuild=OFF
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+exit=1
+--- A1-build-baseline ---
+gen=/tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h
+settings=/tmp/opencode/sel4-direct/kernel/work-src/build-baseline/CMakeCache.txt
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_IOMMU enabled (device address translation is an unverified feature)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: KernelIOMMU=ON
+DISQUALIFIER	build-settings: KernelVerificationBuild=OFF
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+exit=1
+--- A1-build-virtio-in-kernel-patch ---
+gen=/tmp/opencode/sel4-direct/kernel/work-src/build-virtio/gen_config/kernel/gen_config.h
+settings=/tmp/opencode/sel4-direct/kernel/work-src/build-virtio/CMakeCache.txt
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_IOMMU enabled (device address translation is an unverified feature)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: KernelIOMMU=ON
+DISQUALIFIER	build-settings: KernelVerificationBuild=OFF
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+exit=1
+--- second-build ---
+gen=/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/second-build/config/kernel-gen_config.h
+settings=/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/second-build/config/build-settings.txt
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: CMAKE_BUILD_TYPE=Debug
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+exit=1
+--- selftest synthetic clean (expected exit 0) ---
+OK(no known disqualifier; proof correspondence still NOT checked)
+exit=0
+--- missing file (expected exit 2) ---
+exit=2

@@ -1,0 +1,61 @@
+# ff-untyped evidence hashes (2026-12-15T04:19Z)
+
+## kernel (pristine, never rebuilt or patched)
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+
+## base patch (ff-connect: the base this track patches)
+22c1334792a2884d2adcd1e7909c83352cbb9ad647b76821a5bee2e969692ddc  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/connect/ff-connect.patch
+
+## delivered patch
+b2a8af1be7ba991fdcc260fde921216ea7124521f608e1fab23c0e0d1c0dfaf4  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/untyped/ff-untyped.patch
+
+## root-task ELFs booted in this track
+6f7b735397c56c5d93904841dd7fb42899471456817c820924110202714ea990  /tmp/opencode/sel4-direct7/ff-untyped/deliver/boot-1.elf
+f5efd9fb15327c7e9572c98330613c1af30b57deff84e90848e51bbcf1f8229b  /tmp/opencode/sel4-direct7/ff-untyped/deliver/boot-2.elf
+ce6c71bef862f75bced9445151a9c66331597ff390f5cd395e8f13174fa91ade  /tmp/opencode/sel4-direct7/ff-untyped/deliver/boot-3.elf
+e5c2f76919ce868dea35f481c68bf0f69dd4f083403faebf2bade093ea40138e  /tmp/opencode/sel4-direct7/ff-untyped/deliver/boot-6.elf
+3d18b6fc9d753efe2410239a03ef36716af57f0883ecbb575a846361578ace14  /tmp/opencode/sel4-direct7/ff-untyped/deliver/boot-7.elf
+cba6ba91824dddc76c74956533e1d2a07fdda71745e36ca26432d9b2229981bf  /tmp/opencode/sel4-direct7/ff-untyped/deliver/boot-8.elf
+4dae739a60c7da35309bae0109b381a2a8c4252a7b535c2d95a055aee3cdafd3  /tmp/opencode/sel4-direct7/ff-untyped/deliver/boot-9.elf
+
+## compressed serial logs
+fc6e69f894cc4d151bd7ccb9555cb5670769647c4793e5dcd55a5d3d93f3a874  boot-1.driver.log.gz
+44dd44af900ce515b6b0632afdf486a2e24b338a6cd37c766a99b48eb6f30bdd  boot-10.driver.log.gz
+33c0266f96278580c5d98007d1e3ae1cd7ae80506b221f3966c9e332ad111273  boot-2.driver.log.gz
+dccfbca5ca130f4c2818a35013b495030ff08fd87636f56c5344792d97ef3957  boot-3.driver.log.gz
+bc0604ca64f6092229d11b1cafc4476cbb136e1339e382b643396e50f7431b43  boot-4.driver.log.gz
+6dc3391616a27baddd9a4987467cd8863f65475f4caab5a381b24c3c88960a0c  boot-5.driver.log.gz
+ee09ff927d003306ab4aedad6ec3d6c2ad20bf9ee035d94c821ec2d0468209b8  boot-6.driver.log.gz
+bda2982daa411877909bd93de61758dc303db8c9d5ee22096b925fa9b7e9c9d6  boot-7.driver.log.gz
+b77d0b1ae121ca8e22b5e72f8bdd7ae2390b159978566e0946f3ee8fdf60cec3  boot-8.driver.log.gz
+73221bf491e0ac9b5b6cc002789d946fdcfca9afa9c0044fb5c1eccae6c4ddc0  boot-9.driver.log.gz
+fa022d56e7df2451786b76d725a146c9c7b640dc713db5025f0e10cb4296b002  connect-boot-1.log.gz
+57049ac6b5927be07586b4628c7562ec0fc68576acf56effb7d0bb23bf0a6171  connect-boot-3.log.gz
+8f29832939af3daa557984395a4e0ed21e78a3ee669e46428dd5f73269ca9645  connect-boot-4.log.gz
+db32e9b3a45005eb919b1e91c33985a091f0ac152469dd95d1f211b148eef161  connect-boot-5.log.gz
+99079af1db5058010ccd75c364ad4de7a2ce591a713d834511e88a388a791865  connect-boot-6.log.gz
+553d8ed0246d1cb5603118aead73f27ff951f72b3efa309c6d0c64f3edc37a4f  connect-boot-7.log.gz
+3938c80b3ea562fe31bd18f65beb76049f958f0cdaa0d32af05b375c6e2d3e48  connect-boot-8.log.gz
+726654394b56cfcde1271c849cf2fac6578de4ea325076969f7e9c53863455bc  connect-boot-9.log.gz
+0b37c22c041f37cc6d7232f4182ff2b84dd7d4d1661c82b4a6971967dc4cd346  regress-boot-10.log.gz
+f5dcdf916b7166bb13892e52a5ab481dd88526033e19cd88695128f202ecab42  regress-boot-2.log.gz
+fc6e69f894cc4d151bd7ccb9555cb5670769647c4793e5dcd55a5d3d93f3a874  boot-1.driver.log.gz
+44dd44af900ce515b6b0632afdf486a2e24b338a6cd37c766a99b48eb6f30bdd  boot-10.driver.log.gz
+33c0266f96278580c5d98007d1e3ae1cd7ae80506b221f3966c9e332ad111273  boot-2.driver.log.gz
+dccfbca5ca130f4c2818a35013b495030ff08fd87636f56c5344792d97ef3957  boot-3.driver.log.gz
+bc0604ca64f6092229d11b1cafc4476cbb136e1339e382b643396e50f7431b43  boot-4.driver.log.gz
+6dc3391616a27baddd9a4987467cd8863f65475f4caab5a381b24c3c88960a0c  boot-5.driver.log.gz
+ee09ff927d003306ab4aedad6ec3d6c2ad20bf9ee035d94c821ec2d0468209b8  boot-6.driver.log.gz
+bda2982daa411877909bd93de61758dc303db8c9d5ee22096b925fa9b7e9c9d6  boot-7.driver.log.gz
+b77d0b1ae121ca8e22b5e72f8bdd7ae2390b159978566e0946f3ee8fdf60cec3  boot-8.driver.log.gz
+73221bf491e0ac9b5b6cc002789d946fdcfca9afa9c0044fb5c1eccae6c4ddc0  boot-9.driver.log.gz
+8da548b147cb5d87040c582433d464b9079fd69b6e72f15224ee7e34984f973d  connect-boot-1.log.time
+b88c376c7ba61e7369cc3f4fc00c5a500a7f77a9a8ac80d49c2cf8b40c7cc696  connect-boot-3.log.time
+3ac8452dc733bfe5bd236d018243478cd5352a449eed67a2be850edf65641acf  connect-boot-4.log.time
+0d9f65c561e50dc773e15b518c95f84bb948aaf127f78fcfe0c633783b7fd081  connect-boot-5.log.time
+c0e067082d00a011ff9ab96be0b020624071fa130a307ffe6fab70a748ce88e9  connect-boot-6.log.time
+4e7c7c0ff7d58efd47f4305a40d190ac14536f9425a66949c1051cb80f4ff967  connect-boot-7.log.time
+b0dbf5c1818e1e966d787912174eba07088a279a479eb4e5e3d8f1856915e8b2  connect-boot-8.log.time
+6fa76f9d6acc89b89adcc421d18aad9167bc5695cebd54b0c5fc049ff6415e27  connect-boot-9.log.time
+a6effde7dfcdfb194c58511446a0fcd897789856f4a039880633cae17ee69d89  regress-boot-10.log.time
+fc76bec6a7f207f38d663b12d2d9f5f38ab6d9406e4bc5ba7b6e8728e3e5b84d  regress-boot-2.log.time

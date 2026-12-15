@@ -1,0 +1,22 @@
+pts /dev/pts/9 char device redirected to /dev/pts/9 (label serial0)
+
+[driver] boot-prompt: found '/ #'
+>>> hello_dyn; echo status_hello=$?
+[driver] hello_dyn; echo status_hello=$?: found 'status_hello='
+>>> pthread_test; echo status_pt=$?
+[driver] pthread_test; echo status_pt=$?: found 'status_pt='
+>>> seccomp_test; echo status_sc=$?
+[driver] seccomp_test; echo status_sc=$?: found 'status_sc='
+>>> t1; echo status_t1=$?
+[driver] t1; echo status_t1=$?: found 'status_t1='
+>>> t2; echo status_t2=$?
+[driver] t2; echo status_t2=$?: found 'status_t2='
+>>> fsmap; echo status_fsmap=$?
+[driver] fsmap; echo status_fsmap=$?: found 'status_fsmap='
+>>> deadlock_stress; echo status_ds=$?
+[driver] deadlock_stress; echo status_ds=$?: found 'status_ds='
+>>> /usr/lib/firefox/firefox-bin --version; echo status_ffbin=$?
+[driver] /usr/lib/firefox/firefox-bin --version; echo status_ffbin=$?: found 'status_ffbin='
+>>> echo DRIVER_DONE_MARK
+[driver] done: found 'DRIVER_DONE_MARK'
+log logs/dead-final-full.log 1466704

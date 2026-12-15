@@ -1,0 +1,8 @@
+pts /dev/pts/9 char device redirected to /dev/pts/9 (label serial0)
+
+[driver] boot-prompt: found '/ #'
+>>> deadlock_stress
+[driver] deadlock_stress: found 'DEADLOCK_STRESS_OK'
+>>> echo DRIVER_DONE_MARK
+[driver] done: found 'DRIVER_DONE_MARK'
+log logs/dead-boot-6-stress3.log 2289903

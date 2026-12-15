@@ -1,0 +1,9 @@
+# ff-cnode boot ledger (ELF used per boot; sandbox /tmp/opencode/sel4-direct7/ff-cnode)
+# boot            log                       root-task.elf sha256                 notes
+boot-1   logs/cnode-boot-1.log   (not captured; build 11:04)          promotion v1; zero-code page regression
+boot-2   logs/cnode-boot-2.log   e2043d5a83325321bb783e460129b3dd9a37dee3bdcfabb0734686d92b8c66f0  promotion v2 + file fill; 0 NO-SLOT
+boot-3   logs/cnode-reg-1.log    a84dc8a3c8c58995bcaa8c3bcbd27db7b6fba0cd81912ef6873600dedb5a2899  partial: gates not embedded
+boot-4   logs/cnode-reg-2.log    b6412940ac3403e7ded4a80297d7ea5257e7fd508cbfc300ced80378c2d90dcc  partial: adapter raw-data bug
+boot-5   logs/cnode-reg-3.log    1be456afd895999c263c9c1e6c29862e33d75a2c3cc56cdb02669e5cb6751f99  gates: hello=42 fsmap PASS ff --version
+boot-6   logs/cnode-reg-4.log    4c88a181308665240a51bdfd8fd98d6d4daa37855847360c6659e68529853802  ALL GATES PASS (incl. cross-proc shm)
+boot-7   logs/cnode-boot-3.log    4c88a181308665240a51bdfd8fd98d6d4daa37855847360c6659e68529853802  full Firefox workload (final)

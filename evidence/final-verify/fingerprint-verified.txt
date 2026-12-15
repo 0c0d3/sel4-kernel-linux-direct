@@ -1,0 +1,126 @@
+# fingerprint-verified — TAREA FINAL-1 (verificación de configuración X64)
+date: 2026-12-12T08:53:32-03:00
+verdict-checker: PASS exit=0 (see checker-output.txt; proof correspondence NOT checked by checker)
+
+## source (pristine)
+orig-tree:      /tmp/opencode/sel4-direct/kernel/work-src (A1, NOT modified; its staged virtio patch excluded)
+sandbox-clone:  /tmp/opencode/sel4-direct3/verify-final/work-src-pristine (git clone --no-hardlinks of orig, HEAD only)
+commit:         6afa59fbcddffdb7029ab5559c10a0cad5caaa74
+commit-subject: x86: fix TSC frequency on boxes with a broken PIT
+pristine-status-post-build: 0 changed entries (0 = clean)
+config-profile: configs/X64_verified.cmake (exists in tree; sha256 below)
+13712184f61f37068a419c55a72f128e730ddcb3be3d682b5845abbee0e4bb0a  /tmp/opencode/sel4-direct3/verify-final/work-src-pristine/configs/X64_verified.cmake
+profile-flags:
+  set(KernelPlatform "pc99" CACHE STRING "")
+  set(KernelSel4Arch "x86_64" CACHE STRING "")
+  set(KernelVerificationBuild ON CACHE BOOL "")
+  set(KernelMaxNumNodes "1" CACHE STRING "")
+  set(KernelOptimisation "-O2" CACHE STRING "")
+  set(KernelRetypeFanOutLimit "256" CACHE STRING "")
+  set(KernelBenchmarks "none" CACHE STRING "")
+  set(KernelDangerousCodeInjection OFF CACHE BOOL "")
+  set(KernelFastpath ON CACHE BOOL "")
+  set(KernelPrinting OFF CACHE BOOL "")
+  set(KernelNumDomains 16 CACHE STRING "")
+  set(KernelRootCNodeSizeBits 19 CACHE STRING "")
+  set(KernelMaxNumBootinfoUntypedCaps 50 CACHE STRING "")
+  set(KernelFSGSBase "inst" CACHE STRING "")
+  NOTE deviation: profile sets KernelFastpath=ON; this build overrides -DKernelFastpath=OFF to satisfy checker (published-list 'no fast path' rule). See RESULT.md.
+
+## build
+build-dir:      /tmp/opencode/sel4-direct3/verify-final/build-verified
+kernel-elf:     /tmp/opencode/sel4-direct3/verify-final/build-verified/kernel.elf
+a4eb6211dfdaae7a9b22c894c4417f898fd15aa8390fde0bd9d2b817c33640e5  /tmp/opencode/sel4-direct3/verify-final/build-verified/kernel.elf
+kernel-size-bytes: 143632
+/tmp/opencode/sel4-direct3/verify-final/build-verified/kernel.elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, not stripped
+gen_config.h:   /tmp/opencode/sel4-direct3/verify-final/build-verified/gen_config/kernel/gen_config.h (copy: evidence/final-verify/gen_config-verified.h)
+ebcffdd570dd9607c4455364842ef3157d61c75e10948d2fa4fa6bc970c4f7de  /tmp/opencode/sel4-direct3/verify-final/build-verified/gen_config/kernel/gen_config.h
+ebcffdd570dd9607c4455364842ef3157d61c75e10948d2fa4fa6bc970c4f7de  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/final-verify/gen_config-verified.h
+CMakeCache.txt: /tmp/opencode/sel4-direct3/verify-final/build-verified/CMakeCache.txt
+52fbb9865998b4b4db66913343c1e7c02591008dd894c9c95b46c6e2b8e0a27f  /tmp/opencode/sel4-direct3/verify-final/build-verified/CMakeCache.txt
+
+## key flags (CMakeCache.txt)
+CMAKE_BUILD_TYPE:STRING=
+KernelArch:STRING=x86
+KernelBenchmarks:STRING=none
+KernelBinaryVerificationBuild:BOOL=OFF
+KernelColourPrinting:INTERNAL=OFF
+KernelDangerousCodeInjection:INTERNAL=OFF
+KernelDebugBuild:INTERNAL=OFF
+KernelFastpath:BOOL=OFF
+KernelFSGSBase:STRING=inst
+KernelIOMMU:INTERNAL=OFF
+KernelIsMCS:BOOL=OFF
+KernelMaxNumBootinfoUntypedCaps:STRING=50
+KernelMaxNumNodes:INTERNAL=1
+KernelNumDomains:STRING=16
+KernelOptimisation:STRING=-O2
+KernelPlatform:STRING=pc99
+KernelPrinting:INTERNAL=OFF
+KernelRetypeFanOutLimit:STRING=256
+KernelRootCNodeSizeBits:STRING=19
+KernelSel4Arch:STRING=x86_64
+KernelVerificationBuild:BOOL=ON
+PYTHON3:INTERNAL=/tmp/opencode/sel4-direct3/verify-final/venv/bin/python3
+  (Debug/Printing/Colour/IOMMU/MaxNumNodes may appear as INTERNAL=OFF via KernelVerificationBuild DEFAULT_DISABLED in cache; grep above shows BOOL/STRING forms where present)
+  KernelColourPrinting:INTERNAL=OFF
+  KernelDebugBuild:INTERNAL=OFF
+  KernelIOMMU:INTERNAL=OFF
+  KernelMaxNumNodes:INTERNAL=1
+  KernelPrinting:INTERNAL=OFF
+
+## key flags (gen_config.h)
+  /* disabled: CONFIG_BINARY_VERIFICATION_BUILD */
+  /* disabled: CONFIG_COLOUR_PRINTING */
+  /* disabled: CONFIG_DANGEROUS_CODE_INJECTION */
+  /* disabled: CONFIG_DEBUG_BUILD */
+  /* disabled: CONFIG_DEBUG_DISABLE_PREFETCHERS */
+  /* disabled: CONFIG_ENABLE_BENCHMARKS */
+  /* disabled: CONFIG_ENABLE_SMP_SUPPORT */
+  /* disabled: CONFIG_EXCEPTION_FASTPATH */
+  /* disabled: CONFIG_EXPORT_PMC_USER */
+  /* disabled: CONFIG_FASTPATH */
+  /* disabled: CONFIG_HARDWARE_DEBUG_API */
+  /* disabled: CONFIG_IOMMU */
+  /* disabled: CONFIG_KERNEL_LOG_BUFFER */
+  /* disabled: CONFIG_KERNEL_MCS */
+  /* disabled: CONFIG_KERNEL_X86_DANGEROUS_MSR */
+  /* disabled: CONFIG_PRINTING */
+  /* disabled: CONFIG_SIGNAL_FASTPATH */
+  /* disabled: CONFIG_VTX */
+  #define CONFIG_ARCH_X86_64  1
+  #define CONFIG_KERNEL_OPT_LEVEL  -O2
+  #define CONFIG_PLAT_PC99  1
+  #define CONFIG_VERIFICATION_BUILD  1
+
+## checker
+checker-iso2:   /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/verify-iso2/check-config.sh
+593479553524c345aaaff9305b0cbfde79db791e80fc71eb7b477029b01741e6  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/verify-iso2/check-config.sh
+checker-lab:    /tmp/opencode/sel4-lab/verification/scripts/check-verification-config.sh
+cc51d870d02d83d178edc2a96138082621d7fb2584bf2b888af159c1325635e4  /tmp/opencode/sel4-lab/verification/scripts/check-verification-config.sh
+checker-output: evidence/final-verify/checker-output.txt (all 4 runs exit=0)
+  iso2+cache:    OK(no known disqualifier; proof correspondence still NOT checked) + INFO CONFIG_BINARY_VERIFICATION_BUILD disabled
+
+## toolchain / venv (sandbox only, no sudo, no system installs)
+gcc: gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+cmake: cmake version 3.28.3
+ninja: 1.11.1
+venv:           /tmp/opencode/sel4-direct3/verify-final/venv/bin/python3
+python-venv: Python 3.12.3
+pip: Package           Version
+pip: ----------------- -------
+pip: Jinja2            3.1.6
+pip: lxml              6.2.1
+pip: MarkupSafe        3.0.4
+pip: pip               26.3.1
+pip: ply               3.11
+pip: PyYAML            6.0.4
+pip: typing_extensions 4.16.0
+xmllint:        /tmp/opencode/sel4-direct3/verify-final/venv/bin/xmllint (python/lxml shim in venv, no system xmllint; copy: evidence/final-verify/xmllint-shim.py) validates via lxml XMLSchema when --schema is given
+xmllint-system: absent in /usr/bin (not used)
+
+## build attempts
+attempt1: configure OK, build FAIL xmllint not found -> build-attempt1.log
+attempt2: build FAIL ModuleNotFoundError typing_extensions (tools/umm.py) -> build-attempt2.log
+attempt3: build OK exit=0 (after pip install lxml typing_extensions + xmllint shim in sandbox venv) -> build-attempt3.log
+logs: evidence/final-verify/configure-attempt1.log build-attempt{1,2,3}.log

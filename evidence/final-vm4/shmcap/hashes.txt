@@ -1,0 +1,34 @@
+# ff-shmcap evidence hashes (lun 14 dic 2026 16:30:59 -03)
+# kernel (pristine, never rebuilt)
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# base patch of this track
+cc2aae0cd27d08691b64b9eba97d6c5daeea2c38037717de535482fa8085eca2  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/gecko/ff-gecko.patch
+# delivered patch
+df5edf5074b11530d743a22ececa2f202514de6ad5fea8b51af401beca1c2017  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/shmcap/ff-shmcap.patch
+# final booted ELF (boot 12), rebuilt bit-identically from the patch on a clean ff-gecko copy
+a0c7cfcc6909a186084fe0dec968a25a42f47008935a6c60a7a31e6ce24ce154  proj/out/root-task.elf
+# serial logs (gzipped)
+a313fc9b370f1999c579ddcf8f0a12b58e3a6a4798c4229b1ebde822749c359a  shmcap-boot-10.log.gz
+1372362ee47845555aa9533066faa976f087647303e1f846f2f3d7c9840890f4  shmcap-boot-11.log.gz
+b70091d31303a6bef22d111b017383c95a06a9f2b9bcb2e6183a6daa001d24bc  shmcap-boot-12.log.gz
+dc07ed4e0929da7a9adb41c8a684484486b2db518119b69177f732c713464c0c  shmcap-boot-1.log.gz
+5567b329b3bf7c5ffcae148df7e7af17251b8fa34f19b923d0c419237f9fdf01  shmcap-boot-2.log.gz
+b7a2d593c4c5b3bd058fe303940916d954c16106fbdc3273025e4924b61355fc  shmcap-boot-3.log.gz
+81c0f18f4c679b7e8a0ded68847def2c52dad5ad3947df88ee9dde5b32193ccc  shmcap-boot-4.log.gz
+6a3c69fd20fbc16a8f994e1ecf888ffcb2d2b46a508436971b9f75a5b5618ad3  shmcap-boot-5.log.gz
+2f7b41d4808b80179d1f2f54f41671433f5ffbe5a4d3524f308affc1757563a3  shmcap-boot-6.log.gz
+f59c02c3b2eea661b16d538e19e1285c67ab1ddd35bd9031f65a7875641bbdd1  shmcap-boot-7.log.gz
+51e289e0844ac43eda6f8e61f26db1f30ddd416650e38261b9c4242485c27aa9  shmcap-boot-8.log.gz
+36090c9446764c1a0f68f795204854d7838435531b6d9c27adeada41c0c424f6  shmcap-boot-9.log.gz
+30efb31cd109220a03a3ef2cc8610d612f6751c7c356c8125cc4fca741bb7c2b  shmcap-boot-10.log.time
+e3e5d84da07df7a4ef4e709d6678e0a62841009128225bfb9b5e158e8ab583c9  shmcap-boot-11.log.time
+d8b1ebc0fb4986e0302a867c8c1405178f9a59e89cb6ba3c77714af39ba131f0  shmcap-boot-12.log.time
+616b47c5f05ac5ad2ee05deb2344dfa9746d5206e7a24d7216f0765125412c3e  shmcap-boot-1.log.time
+77ec216e4524214015b54202794bc706bbae73609fc99202d9541a7e4c270767  shmcap-boot-2.log.time
+765be5f7fffd6ddfeea06f55bdda28bb77ef9d8c0c8754a1b0f408eb97ae6c6c  shmcap-boot-3.log.time
+94f0596d5a907833d8027ca711a27a7d157d97ba93c2ec14ca4d05f7d6c015d9  shmcap-boot-4.log.time
+8924f21b08d0582440481eaee5c658fec88ff5044dfb717b5ab1c986c35264ab  shmcap-boot-5.log.time
+f2cc5ea4cac08f3ccdfd9515de35543e608825d7c767c68eb46b0dfd623d3605  shmcap-boot-6.log.time
+a13e6e11cfd8675da686cc8a79f26b67d124b7817781c6d4c3d3f534480dc656  shmcap-boot-7.log.time
+424df760ecf820c4eb20618017b5106d57f6c27d1c0ee152daf21aa48844f6d0  shmcap-boot-8.log.time
+e21831268c1665d1897dbfd1111076e324391eef814339b3833ef707ab6e48e3  shmcap-boot-9.log.time

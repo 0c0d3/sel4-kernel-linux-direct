@@ -1,0 +1,28 @@
+== baseline boot summary 2026-12-12T08:17:35-03:00 ==
+log: /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/verify-iso/qemu-boot-baseline.log
+Test .* passed count: 108
+lines containing 'passed': 112
+first test: Starting test suite sel4test
+last test: Starting test 125: SYNC003
+panic/fail lines:
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 2147483648, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 1073741824, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 536870912, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 268435456, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 134217728, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 67108864, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 33554432, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 16777216, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 8388608, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 4194304, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 2097152, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 1048576, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 524288, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 262144, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 131072, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 65536, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 32768, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 16384, error 1
+vka_alloc_object_at_maybe_dev@object.h:57 Failed to allocate object of size 8192, error 1
+vka_alloc_object_at_maybe_dev@object.h:64 Failed to allocate object of size 4096 at paddr 0xfd000000, error 1
+(MANIFEST expects 144 passed / 59 disabled total; our 75s timeout stopped mid-suite)

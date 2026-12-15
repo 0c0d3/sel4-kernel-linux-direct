@@ -1,0 +1,43 @@
+# MANIFEST -- F4 dynamic loader integrated into F2 seL4 spawn (W1)
+# root-task.elf integrado (sandbox) y kernel pristino:
+root-task=/tmp/opencode/sel4-direct5/loader-int/dispatcher/out/root-task.elf
+0b92c2a3b35038d9c2143d3a5e35e935ae93c5fe2e69cfa4827a1de7527eb349  /tmp/opencode/sel4-direct5/loader-int/dispatcher/out/root-task.elf
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+
+# Entregables (proyecto):
+61e2e86accdddf4934c6fce03d8ed28b430d8c63158cd0b9333459c14d350738  src/dynamic-loader/seL4-integration/Makefile  (2218 bytes)
+465bfbe887daef29c9a60f56f39e17bad7a519fdd3dc3cd1af5346782ccb6179  src/dynamic-loader/seL4-integration/README.md  (4225 bytes)
+667239e19ef0238835cf1d2c3e5a086589ab8a3cc9ec96a10812b3a283e1f494  src/dynamic-loader/seL4-integration/f2-dynld-integration.patch  (67230 bytes)
+c2af6a10ebbcef339d247d1e68c77f363e08c5f6a752283935d68c98287af3ef  src/dynamic-loader/seL4-integration/prepare_rootfs.sh  (1301 bytes)
+472e08eed5aa5b7344d903df3320973a8988fc1afe55325c97d7a1e9b68bdbe6  src/dynamic-loader/seL4-integration/guest/hello_dyn.c  (136 bytes)
+a91af2f4ddc9183cbaaf56ece59001f921f8b01fbe672156ed2ae6d0a0f864b6  src/dynamic-loader/seL4-integration/guest/hello_nopie.c  (143 bytes)
+3e12b0d91bbe6fd4f41c75fab42c148bdd50914432a7371e2961f4087eed6922  src/dynamic-loader/seL4-integration/guest/uname_dyn.c  (228 bytes)
+1614687db85862c121446e330dfcfd19352ffe399dd5260dc1e7f73f786f8fc1  src/dynamic-loader/seL4-integration/src/drive_pty.py  (3113 bytes)
+28b58b44a42b339d26f3f8ebd42cb2442d1267d690c6fe8eb413ac84bd1e9b05  src/dynamic-loader/seL4-integration/src/dynamic_loader.c  (39056 bytes)
+130eae7dd216f53fd9a8421bbbc7cdb61d3a2faf136da1f796ecece8f6f45710  src/dynamic-loader/seL4-integration/src/dynamic_loader.h  (4686 bytes)
+0e9ff295c3214913c858da52775243e77ebb6b77d21ddabac7b7f763c1fb0576  src/dynamic-loader/seL4-integration/src/dynld_adapter.c  (8995 bytes)
+2ff3d23b92616259376423cf37fc953fbc1c808c2296aa11172638d4281457be  src/dynamic-loader/seL4-integration/src/dynld_adapter.h  (1488 bytes)
+6e0eba8cef72e4f0df0e9fb891f429efe5331ddab5897583da42d08d52233610  src/dynamic-loader/seL4-integration/src/gen_ramfs.py  (7995 bytes)
+b568c9e1f81c92ee25aa3fe325a4cfe136e67436d8b747f873413bcef32ea8bd  src/dynamic-loader/seL4-integration/src/linker.ld  (366 bytes)
+9ed0e98e233f0bb8dda1c2da51d51601c3460b997b90420fbae3cfe7e1c15778  src/dynamic-loader/seL4-integration/src/root_main.c  (68231 bytes)
+08b6981d7149b3f9e934904a7d44a041cd9c1521a33f5f852802c72cb9543a5f  src/dynamic-loader/seL4-integration/src/syscall_core.c  (98600 bytes)
+01fd9855fab30c545ae42e050d700b3200f5c36fef0ea5a4ba5e4a8917f1cdec  src/dynamic-loader/seL4-integration/src/syscall_core.h  (6354 bytes)
+061d587886450f93ad5a0c9eb25b26569d5a0c20763e0b4ddea543802da1f797  src/dynamic-loader/seL4-integration/src/syscall_names.h  (10053 bytes)
+
+# Evidencia (este directorio, salvo MANIFEST.txt mismo):
+c844485ac7bd01d8517507bf259be2c6f331dc4cf3c0fb56f3aeaedc70606d7d  evidence/final-vm2/loader/RESULT.md  (14268 bytes)
+af73079f94f251124cf0ed4ff24ba38e333f8a0f4feec96587638ef496334815  evidence/final-vm2/loader/build1.log  (6591 bytes)
+334e4398af98dc83b931b8941270262c7f697890cfa51eb4a2ccaca31294c8da  evidence/final-vm2/loader/build2.log  (2551 bytes)
+620a53a826f69ffcdb0cdd1fcba2030a8f45743d9391e19df791d99be8bd599d  evidence/final-vm2/loader/build3.log  (1107 bytes)
+da970c7718a2b8c0e70969381d52cf289b2fd9531d7bf0d0fa1394115265bae4  evidence/final-vm2/loader/enosys-report.txt  (4858 bytes)
+9068ac7cbd6f58748c7d204238ff699b5a4f76a1868cb939004eef5d8e7d1a40  evidence/final-vm2/loader/qemu-boot1.log  (4941904 bytes)
+490a48f41aff7b4d13f0c9cb7ca2813ea453bfdd28b359d860c1216b2019bf63  evidence/final-vm2/loader/qemu-boot2.log  (6672134 bytes)
+1b5564496c4a4a88a6cb8e795a1e356b19b0bbd78796e6d049a6c18ae722f320  evidence/final-vm2/loader/qemu-loader-boot.log  (7054475 bytes)
+
+# Artefactos de guest en el rootfs del sandbox:
+5cc30b5f351e2a779caf549c22d88532164fe58560003c03f97caf6987dd99a9  /tmp/opencode/sel4-direct5/loader-int/work/rootfs/bin/hello_dyn  (16048 bytes)
+74ae60e62a36a1384da680121ee2090f60cd2baef53dc4fc03d09e7d3d0ae9f2  /tmp/opencode/sel4-direct5/loader-int/work/rootfs/bin/uname_dyn  (16152 bytes)
+9b90b5f995df45cdf51c74e5cead10187e5d7b86fc9f0e869d1b63a853316b80  /tmp/opencode/sel4-direct5/loader-int/work/rootfs/bin/hello_nopie  (15968 bytes)
+097407f53c91508039447fce0de01efeb60360abaa6508a47ec9023ff1d63514  /tmp/opencode/sel4-direct5/loader-int/work/rootfs/lib/x86_64-linux-gnu/libc.so.6  (2125328 bytes)
+bc3a160bc03c5b3d03f8eefada00cc99cb9dee5b0c1057565551b667e087df64  /tmp/opencode/sel4-direct5/loader-int/work/rootfs/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2  (236616 bytes)
+bc3a160bc03c5b3d03f8eefada00cc99cb9dee5b0c1057565551b667e087df64  /tmp/opencode/sel4-direct5/loader-int/work/rootfs/lib64/ld-linux-x86-64.so.2  (236616 bytes)

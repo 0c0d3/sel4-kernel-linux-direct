@@ -1,0 +1,275 @@
+diff -ruN a/src/root_main.c b/src/root_main.c
+--- a/src/root_main.c	2026-12-15 05:18:46.661850362 -0300
++++ b/src/root_main.c	2026-12-15 07:03:30.302280968 -0300
+@@ -538,6 +538,7 @@
+ 
+ static struct proc procs[MAX_PROC];
+ struct thread threads[MAX_THREADS]; /* one seL4 TCB per Linux thread */
++static void caps_census(const char *tag); /* ff-childcap: defined next to plat_exec */
+ static int next_tid = 100; /* thread tids start above the pid range */
+ static struct proc root_vspace_holder; /* pseudo-proc for root vspace tables */
+ 
+@@ -662,6 +663,7 @@
+     return 0;
+ }
+ static void swap_free(int idx); /* ff-page: defined with the swap block */
++static int swap_alloc(void);    /* ff-childcap: defined with the swap block */
+ static int add_page(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t kind)
+ {
+     struct pageent *e = find_page(p, va_page);
+@@ -1198,6 +1200,8 @@
+     e = mint_fault_ep(p, 0, p->pid);
+     if (e) { LOG("[disp] mint fault ep into child err=%d pid=%d\n", e, p->pid); return e; }
+     p->fault_ep_cap = 0; /* slot in child cspace */
++    LOG("[caps] child-cnode pid=%d cap=%u bits=%d slots=%d used=1 (fault_ep) root_free_n=%d\n",
++        p->pid, p->cnode_cap, CHILD_CNODE_BITS + 5, 1 << (CHILD_CNODE_BITS + 5), slot_free_n);
+     /* TCB */
+     e = alloc_object(1 /*TCB*/, 11, &slot); if (e) { LOG("[disp] alloc tcb err %d\n", e); return e; }
+     p->tcb_cap = slot;
+@@ -1459,20 +1463,31 @@
+                      hfm ? (int)hfm->ff_id : -1,
+                      hfm ? (unsigned long)(hfm->file_off + (t->hist_rip[idx] - hfm->start)) : 0);
+         }
+-        /* ff-clock: return-address walk of a stalled main thread: the guest
+-           stack is readable while the thread is off-cpu. */
+-        { static int walk_logged;
+-          if (re == 0 && t->is_main && t->proc && walk_logged < 4) {
+-              walk_logged++;
+-              uint64_t stk[64]; int sn = (int)gmem_read(t->proc, ctx[1], stk, sizeof(stk));
+-              plat_log("[dl]   stackwalk rsp=%lx n=%d\n", (unsigned long)ctx[1], sn);
+-              for (int si = 0; si < 64; si++) {
++        /* ff-childcap diag: return-address walk + frame chain of the Firefox
++           main thread on every periodic dump (it is off-cpu when parked). */
++        { if (re == 0 && t->is_main && t->proc && t->proc->pid > 2) {
++              uint64_t stk[512]; int sn = (int)gmem_read(t->proc, ctx[1], stk, sizeof(stk));
++              plat_log("[dl]   stackwalk tid=%d rsp=%lx n=%d\n", t->tid, (unsigned long)ctx[1], sn);
++              int shown = 0;
++              for (int si = 0; si < sn / 8; si++) {
+                   uint64_t v = stk[si];
+                   if (v < 0x1000) continue;
+                   struct filemap *sfm = vm_find_filemap(t->proc, v);
+                   if (!sfm) continue;
+                   plat_log("[dl]   sw[%d]=%lx fm=%d+%lx\n", si, (unsigned long)v,
+                            (int)sfm->ff_id, (unsigned long)(sfm->file_off + (v - sfm->start)));
++                  if (++shown > 40) break;
++              }
++              uint64_t rbp = ctx[9];
++              for (int i = 0; i < 24 && rbp; i++) {
++                  uint64_t pair[2];
++                  if (gmem_read(t->proc, rbp, pair, 16) != 16) break;
++                  struct filemap *bfm = vm_find_filemap(t->proc, pair[1]);
++                  plat_log("[dl]   bp[%d] ret=%lx fm=%d+%lx\n", i, (unsigned long)pair[1],
++                           bfm ? (int)bfm->ff_id : -1,
++                           bfm ? (unsigned long)(bfm->file_off + (pair[1] - bfm->start)) : 0);
++                  if (pair[0] <= rbp || pair[0] > 0x800000000000ULL) break;
++                  rbp = pair[0];
+               }
+           } }
+     }
+@@ -1745,6 +1760,7 @@
+             /* teardown frees the slot */
+             { struct proc copy = *q; (void)copy; }
+             proc_teardown_objects(q);
++            caps_census("teardown");
+             return 1;
+         }
+     }
+@@ -2078,18 +2094,71 @@
+     *entry_out = eh.e_entry;
+     return 0;
+ }
++/* ff-childcap: per-process cap census.  Every cap a process owns lives in the
++ * root CNode: one per mapped frame (a LargePage span counts 1), one per cached
++ * page table (PT/PD/PDPT), one TCB per live thread, plus the process objects
++ * (TCB/CNode/PML4; the IPC frame is already counted as a mapped frame). */
++struct capcount { int page4k, large, large_cover, pt, tcb, obj, holes, swap, npages; };
++static struct capcount cap_count(struct proc *p)
++{
++    struct capcount c; memset(&c, 0, sizeof(c));
++    c.npages = p->npages;
++    for (int i = 0; i < p->npages; i++) {
++        struct pageent *e = &p->pages[i];
++        if (e->kind == PG_SWAP) { c.swap++; continue; }
++        if (!e->frame_cap) { c.holes++; continue; }
++        if (e->span > 1) { c.large++; c.large_cover += (int)e->span; }
++        else c.page4k++;
++    }
++    for (int i = 0; i < p->nptcache; i++) if (p->ptcache[i].used) c.pt++;
++    for (int i = 0; i < MAX_THREADS; i++) if (threads[i].used && threads[i].proc == p && threads[i].tcb_cap) c.tcb++;
++    c.obj = (p->tcb_cap ? 1 : 0) + (p->cnode_cap ? 1 : 0) + (p->pml4_cap ? 1 : 0);
++    return c;
++}
++static void caps_census(const char *tag)
++{
++    int pg = 0, pt = 0, tcb = 0, obj = 0, np = 0;
++    for (int i = 0; i < MAX_PROC; i++) {
++        struct proc *q = &procs[i];
++        if (!q->used) continue;
++        struct capcount c = cap_count(q);
++        np++;
++        pg += c.page4k + c.large; pt += c.pt; tcb += c.tcb; obj += c.obj;
++        LOG("[caps] %s pid=%d ppid=%d state=%d npages=%d pagecaps=%d (4k=%d large=%d large_cover=%d) pt=%d tcbs=%d obj=%d holes=%d swap=%d\n",
++            tag, q->pid, q->ppid, q->state, c.npages, c.page4k + c.large, c.page4k, c.large, c.large_cover,
++            c.pt, c.tcb, c.obj, c.holes, c.swap);
++    }
++    LOG("[caps] %s TOTAL procs=%d pagecaps=%d ptcaps=%d tcbcaps=%d objcaps=%d cursor=%lu free_n=%d\n",
++        tag, np, pg, pt, tcb, obj, slot_cursor, slot_free_n);
++}
+ int plat_exec(struct proc *p, struct thread *t, const char *path, char argv[][256], int argc, char envp[][256], int envc)
+ {
++    LOG("[exec] enter pid=%d tid=%d path=%s fs=%lx gs=%lx\n", p->pid, t ? t->tid : -1, path,
++        t ? (unsigned long)t->fs_base : 0, t ? (unsigned long)t->gs_base : 0);
++    caps_census("exec-in");
++    /* ff-childcap: Linux execve only replaces the TLS on success.  The old
++     * code cleared fs/gs/tid before even resolving the path, so a failed exec
++     * (e.g. a helper binary that only exists on the FF-FS disk) left the
++     * process running with fs_base=0 and the next errno write (libc:
++     * mov %eax,%fs:(%rcx), rcx=-0xd8) faulted at 0xffffffffffffff28. */
++    uint64_t saved_fs = t ? t->fs_base : 0, saved_gs = t ? t->gs_base : 0, saved_tid = t ? t->tid_addr : 0;
+     if (t) { t->fs_base = 0; t->gs_base = 0; t->tid_addr = 0; }
+     const struct ramnode *node = 0; struct dynnode *dyn = 0; char norm[160];
+     int e = core_resolve_file(p, path, 1, &node, &dyn, norm);
+-    if (e) { LOG("[disp] exec pid=%d path=%s resolve err=%d\n", p->pid, path, e); return e; }
++    if (e) {
++        if (t) { t->fs_base = saved_fs; t->gs_base = saved_gs; t->tid_addr = saved_tid; }
++        LOG("[disp] exec pid=%d path=%s resolve err=%d fs_after=%lx\n", p->pid, path, e, t ? (unsigned long)t->fs_base : 0);
++        caps_census("exec-fail");
++        return e;
++    }
+     const unsigned char *data; uint32_t len;
+     if (dyn) { data = dyn->data; len = dyn->len; } else { data = core_node_data(node); len = node->len; }
+     if (!data) {
+         if (node && node->ff_id)
+             LOG("[disp] exec %s: FF-FS disk file (id=%u) needs file-backed mmap/exec; ff_fs_pread(0..%lu) interface ready\n",
+                 norm, node->ff_id, (unsigned long)node->len);
++        if (t) { t->fs_base = saved_fs; t->gs_base = saved_gs; t->tid_addr = saved_tid; }
++        LOG("[exec] fail pid=%d path=%s err=-2 fs_after=%lx\n", p->pid, norm, t ? (unsigned long)t->fs_base : 0);
+         return -2;
+     }
+     /* save fd table is in p (untouched by loader); cloexec fds closed by core before call */
+@@ -2124,7 +2193,11 @@
+             vm_unmap_all_except_ipc(p);
+             int er = dynld_sel4_load(p, norm, argv, argc, envp, envc,
+                                      &entry, &sp, &brk_base, &stack_bottom);
+-            if (er) { LOG("[disp] exec dynamic load pid=%d %s err=%d\n", p->pid, norm, er); return er; }
++            if (er) {
++                if (t) { t->fs_base = saved_fs; t->gs_base = saved_gs; t->tid_addr = saved_tid; }
++                LOG("[disp] exec dynamic load pid=%d %s err=%d\n", p->pid, norm, er);
++                return er;
++            }
+             p->brk_base = brk_base; p->brk_cur = brk_base;
+             p->stack_top = sp; p->stack_bottom_limit = stack_bottom;
+             p->mmap_cursor = MMAP_REGION_LOW;
+@@ -2137,6 +2210,8 @@
+             p->exe_node = node; p->exe_dyn = dyn;
+             LOG("[disp] exec dynamic OK pid=%d %s entry(interp)=%lx sp=%lx brk=%lx\n",
+                 p->pid, norm, (unsigned long)entry, (unsigned long)sp, (unsigned long)brk_base);
++            LOG("[exec] ok pid=%d path=%s kind=dynamic fs=%lx\n", p->pid, norm, t ? (unsigned long)t->fs_base : 0);
++            caps_census("exec-ok");
+             untyped_report("exec-dyn");
+             return 0;
+         }
+@@ -2144,7 +2219,10 @@
+     uint64_t entry;
+     int er = load_elf_image(p, data, len, argv, argc, envp, envc, norm, &entry);
+     if (er == 0) { p->exe_node = node; p->exe_dyn = dyn; }
+-    else LOG("[disp] exec load pid=%d %s err=%d\n", p->pid, norm, er);
++    else {
++        if (t) { t->fs_base = saved_fs; t->gs_base = saved_gs; t->tid_addr = saved_tid; }
++        LOG("[disp] exec load pid=%d %s err=%d\n", p->pid, norm, er);
++    }
+     return er;
+ }
+ 
+@@ -2152,7 +2230,7 @@
+ /* ff-connect: eager address-space copy for small processes (init, shell,
+  * command children).  This is the proven ff-stable behaviour, kept so the
+  * lazy path only applies to browser-sized parents. */
+-static struct { uint64_t spans, spans_pages, p4k, holes, swap, zeros, bytes, shared_spans, shared_pages, shared_p4k, chk_cycles; } forkst;
++static struct { uint64_t spans, spans_pages, p4k, holes, swap, zeros, bytes, shared_spans, shared_pages, shared_p4k, chk_cycles, lazy; } forkst;
+ static inline uint64_t rdtsc_now(void);
+ static uint64_t ff_tsc_hz;
+ static int fork_copy_eager(struct proc *parent, struct proc *child)
+@@ -2160,7 +2238,7 @@
+     unsigned char bounce[4096];
+     word slot;
+     forkst.spans = forkst.spans_pages = forkst.p4k = forkst.holes = forkst.swap = forkst.zeros = forkst.bytes = 0;
+-    forkst.shared_spans = forkst.shared_pages = forkst.shared_p4k = forkst.chk_cycles = 0;
++    forkst.shared_spans = forkst.shared_pages = forkst.shared_p4k = forkst.chk_cycles = forkst.lazy = 0;
+     /* Pass 1: LargePage spans first, so overlapping 4 KiB entries can be
+      * merged into the span copy instead of fighting its page table
+      * (PT_Map -> DeleteFirst when a PT is needed under a mapped LargePage). */
+@@ -2237,6 +2315,18 @@
+             unsigned char *sw = swap_base + (uint64_t)pe->frame_cap * 4096;
+             int nz = 0; for (int k = 0; k < 4096; k++) if (sw[k]) { nz = 1; break; }
+             if (!nz) { add_page(child, va, 0, PG_HOLE); forkst.zeros++; continue; }
++            /* ff-childcap: lazy copy of an already-swapped parent page: a
++             * fresh swap slot for the child instead of a frame + cap now. */
++            if (swap_ready) {
++                int si = swap_alloc();
++                if (si >= 0) {
++                    memcpy(swap_base + (uint64_t)si * 4096, sw, 4096);
++                    swap_used++;
++                    if (add_page(child, va, (uint32_t)si, PG_SWAP)) { swap_free(si); return -12; }
++                    forkst.lazy++;
++                    continue;
++                }
++            }
+             int e = alloc_object(8, 12, &slot); if (e) return -12;
+             int _w2; if (win_begin(child, va, slot, &_w2)) { delete_cap(slot); return -12; }
+             memcpy((void *)(uintptr_t)WINDOW_VA, swap_base + (uint64_t)pe->frame_cap * 4096, 4096);
+@@ -2264,6 +2354,22 @@
+             forkst.chk_cycles += rdtsc_now() - _t0;
+             if (_cl) { forkst.shared_p4k++; continue; }
+         }
++        /* ff-childcap (attack d): demand-lazy private page.  Snapshot the
++         * parent's content in the swap arena and give the child a PG_SWAP
++         * entry: 0 root-CNode slots now, 1 frame cap only when (and if) the
++         * child touches the page.  The snapshot is a true fork image -
++         * later parent writes do not leak into the child - and an exec
++         * child frees the slots without ever restoring them. */
++        if (swap_ready && pe->kind != PG_SHM) {
++            int si = swap_alloc();
++            if (si >= 0) {
++                memcpy(swap_base + (uint64_t)si * 4096, bounce, 4096);
++                swap_used++;
++                if (add_page(child, va, (uint32_t)si, PG_SWAP)) { swap_free(si); return -12; }
++                forkst.lazy++;
++                continue;
++            }
++        }
+         int e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
+         { int _w2; if (win_begin(child, va, slot, &_w2)) { delete_cap(slot); return -12; }
+           memcpy((void *)(uintptr_t)WINDOW_VA, bounce, 4096);
+@@ -2336,9 +2442,10 @@
+     {
+         untyped_report("fork-pre");
+         int er = fork_copy_eager(parent, child);
+-        plat_log("[fork] copy pid=%d->%d spans=%lu pages_in_spans=%lu p4k=%lu holes=%lu swap=%lu zeros=%lu shared_spans=%lu shared_pages=%lu shared_p4k=%lu bytes=%luKiB chk_ms=%lu npages_child=%d\n",
++        plat_log("[fork] copy pid=%d->%d spans=%lu pages_in_spans=%lu p4k=%lu holes=%lu swap=%lu lazy=%lu zeros=%lu shared_spans=%lu shared_pages=%lu shared_p4k=%lu bytes=%luKiB chk_ms=%lu npages_child=%d\n",
+                  parent->pid, pid, (unsigned long)forkst.spans, (unsigned long)forkst.spans_pages,
+                  (unsigned long)forkst.p4k, (unsigned long)forkst.holes, (unsigned long)forkst.swap,
++                 (unsigned long)forkst.lazy,
+                  (unsigned long)forkst.zeros, (unsigned long)forkst.shared_spans,
+                  (unsigned long)forkst.shared_pages, (unsigned long)forkst.shared_p4k,
+                  (unsigned long)(forkst.bytes >> 10),
+@@ -2348,9 +2455,11 @@
+             for (int i = 0; i < MAX_FD; i++) if (child->fds[i]) { child->fds[i]->refcount--; child->fds[i] = 0; }
+             proc_teardown_objects(child);
+             LOG("[disp] fork pid=%d ABORTED child=%d torn down free_n=%d cursor=%lu\n", parent->pid, pid, slot_free_n, (unsigned long)slot_cursor);
++            caps_census("fork-abort");
+             return -12;
+         }
+         LOG("[disp] fork pid=%d -> child=%d eager (parent npages=%d free_n=%d)\n", parent->pid, pid, parent->npages, slot_free_n);
++        caps_census("fork-post");
+     }
+     struct uregs cr = *regs; cr.rax = 0; cr.rip = regs->rip + 2; cr.rsp = child_stack ? child_stack : regs->rsp; /* resume after clone syscall, on the child stack if given */
+     child->last_regs = cr;
+@@ -5162,6 +5271,7 @@
+                     }
+                 }
+                 LOG("[disp] VMFault CLASSIFY pid=%d ip=%lx addr=%lx class=%s demand_err=%d\n", p->pid, ip, addr, cls, e2);
++                caps_census("vmfault");
+                 page_stats(p);
+                 ring_dump();
+                 LOG("[disp] pid=%d killed by VMFault addr=%lx class=%s\n", p->pid, addr, cls);

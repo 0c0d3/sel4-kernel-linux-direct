@@ -1,0 +1,8 @@
+pts /dev/pts/9 char device redirected to /dev/pts/9 (label serial0)
+
+[driver] boot-prompt: found '/ #'
+>>> mkdir -p /tmp/ffprof /tmp/h; echo "user_pref(\"network.dns.disableIPv6\", true);" > /tmp/ffprof/user.js; HOME=/tmp MOZ_HEADLESS=1 MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1 MOZ_FORCE_DISABLE_E10S=1 MOZ_CRASHREPORTER_DISABLE=1 /usr/lib/firefox/firefox-bin --headless --no-remote --profile /tmp/ffprof --screenshot /tmp/lf.png http://10.0.2.2:18080/ ; echo ff-rc=$?
+[driver] mkdir -p /tmp/ffprof /tmp/h; echo "user_pref(\"network.dns.disableIPv6\", true);" > /tmp/ffprof/user.js; HOME=/tmp MOZ_HEADLESS=1 MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1 MOZ_FORCE_DISABLE_E10S=1 MOZ_CRASHREPORTER_DISABLE=1 /usr/lib/firefox/firefox-bin --headless --no-remote --profile /tmp/ffprof --screenshot /tmp/lf.png http://10.0.2.2:18080/ ; echo ff-rc=$?: found 'ff-rc='
+>>> echo DRIVER_DONE_MARK
+[driver] done: found 'DRIVER_DONE_MARK'
+log logs/page-boot-30-ff-local-gdb.log 2057420

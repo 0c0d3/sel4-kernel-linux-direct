@@ -1,0 +1,16 @@
+# ff-connect boot ledger (12/12 used)
+
+| # | ELF sha256 (12) | Config / hypothesis | Terminal |
+|---|---|---|---|
+| 1 | `c7f67c141b26` | instrumentación; misma config que ff-stable | ABORTADO: la línea de comando (~1.3 kB) se trunca en el editor de línea de busybox ash y queda en PS2 (reproducido en host con el busybox del guest). 591 s. |
+| 2 | `c7f67c141b26` | ídem, comando en 2 líneas | Firefox sale rc=0 tras `Failure taking screenshot` (dump apagado); fork del browser `ABORTED` con `NO-SLOT free_n=0`. |
+| 3 | `c7f67c141b26` | ídem + `browser.dom.window.dump.enabled` | `Failure taking screenshot: TypeError: can't access property "appendChild", doc.documentElement is null`; fork `ABORTED`. |
+| 4 | `9669786334da` | fork perezoso para todos | FORK BOMB de /init: `PT_Map err=8` (conflicto LargePage/PT) y copia perezosa no-snapshot; abortado a 92 s. |
+| 5 | `9669786334da` | híbrido: eager ≤1024 entradas, lazy grande | Shell OK; hijo perezoso de Firefox corrupto (`MOZ_CRASH` pid=8); mismo TypeError. |
+| 6 | `9a9ec0dd76bb` | span como LargePage (sin registrar span) | FORK BOMB de /init (`PT_Map err=8` en 0x4bc000 bajo el span). Abortado. |
+| 7 | `bbb127b1feb6` | + dos pasadas (spans primero, merge 4 KiB) | FORK BOMB de /init (falta `ce->span = pe->span`). Abortado. |
+| 8 | `32c85698e3bc` | + registrar el span en el pageent | **fork+exec del forkserver OK** (`fork pid=7 -> child=8 eager`, `pid=8 execve ... argc=18`); OOM de untypeds al cargar el segundo Firefox; cap fault del root task. |
+| 9 | `9560c151a78b` | + arena de swap 128 MiB; forkserver off | Shell OK; mismo TypeError; después `fork pid=7 -> child=8 eager` (proceso de contenido) sin OOM; Firefox sale rc=0. |
+| 10 | `098514c35f01` | + censo de untypeds; forkserver ON, fission off, processCount=1, `Process:5` | Forkserver fork+exec OK; cap fault del root task (deref nulo en `vm_demand_page`) durante la carga del 2º Firefox; timeout 1800 s. |
+| 11 | `098514c35f01` | forkserver OFF, prelaunch ON, fission off, extensión in-parent | Mismo TypeError; fork del proceso de contenido a los ~220 s (después del error); Firefox sale rc=0. |
+| 12 | `098514c35f01` | regresión dedicada del ELF final | PASS: `hello_rc_is_42`, `FSMAP sampled=184 bad=0 PASS`, `Mozilla Firefox 162.0` (38 s). |

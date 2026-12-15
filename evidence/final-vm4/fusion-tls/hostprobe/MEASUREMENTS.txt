@@ -1,0 +1,23 @@
+Host probe for the OpenSSL arena size (no QEMU): tls_client.c + the same
+bump-arena semantics linked against the rebuilt OpenSSL static libs, with
+malloc/calloc/realloc/free of the OpenSSL objects redirected to the arena
+via -Wl,--wrap=... and a real HTTPS server (python http.server + ssl) on
+127.0.0.1 with test-certs/tls_cert.pem.
+
+Command shape:
+  gcc -O1 -g -o tls_arena_host main.c fake_net.c arena_host.c \
+      ../proj-src/src/f5/tls_client.c -I../proj-src/src/f5 -I$OSSL/include \
+      -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
+      $OSSL/lib64/libssl.a $OSSL/lib64/libcrypto.a -lpthread -ldl
+
+Measured high-water (peak bytes handed out by OpenSSL):
+
+| ARENA_SIZE | result                                              |
+|------------|-----------------------------------------------------|
+| 16 MiB     | HOSTPROBE status=200 blen=132 err=- ; arena hw=1359936 fails=0 |
+| 2 MiB      | HOSTPROBE status=200 blen=132 err=- ; arena hw=1359936 fails=0 |
+| 3 MiB      | HOSTPROBE status=200 blen=132 err=- ; arena hw=1359936 fails=0 (arena-3MiB.log) |
+
+Conclusion: peak ~1.36 MB; 3 MiB keeps ~2.2x margin (the in-guest arena is
+shared with the W1 dynamic loader's one-shot allocations, so the extra
+headroom over 2 MiB is intentional; the in-guest log shows hw=1339808).

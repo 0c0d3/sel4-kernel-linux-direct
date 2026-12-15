@@ -1,0 +1,10 @@
+pts /dev/pts/9 char device redirected to /dev/pts/9 (label serial0)
+
+[driver] boot-prompt: found '/ #'
+>>> mkdir -p /tmp/ffprof /tmp/h; printf "user_pref(\"network.dns.disableIPv6\", true);\nuser_pref(\"browser.shell.checkDefaultBrowser\", false);\nuser_pref(\"browser.aboutwelcome.enabled\", false);\nuser_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\nuser_pref(\"toolkit.telemetry.enabled\", false);\nuser_pref(\"app.update.disabledForTesting\", true);\nuser_pref(\"browser.cache.disk.enable\", false);\nuser_pref(\"network.http.max-connections\", 1);\n" > /tmp/ffprof/user.js; HOME=/tmp MOZ_HEADLESS=1 MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1 MOZ_FORCE_DISABLE_E10S=1 MOZ_CRASHREPORTER_DISABLE=1 /usr/lib/firefox/firefox-bin --headless --safe-mode --no-remote --profile /tmp/ffprof --window-size 800,600 --screenshot /tmp/lf.png http://10.0.2.2:18080/ ; echo ff-rc=$?
+[driver] mkdir -p /tmp/ffprof /tmp/h; printf "user_pref(\"network.dns.disableIPv6\", true);\nuser_pref(\"browser.shell.checkDefaultBrowser\", false);\nuser_pref(\"browser.aboutwelcome.enabled\", false);\nuser_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\nuser_pref(\"toolkit.telemetry.enabled\", false);\nuser_pref(\"app.update.disabledForTesting\", true);\nuser_pref(\"browser.cache.disk.enable\", false);\nuser_pref(\"network.http.max-connections\", 1);\n" > /tmp/ffprof/user.js; HOME=/tmp MOZ_HEADLESS=1 MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1 MOZ_FORCE_DISABLE_E10S=1 MOZ_CRASHREPORTER_DISABLE=1 /usr/lib/firefox/firefox-bin --headless --safe-mode --no-remote --profile /tmp/ffprof --window-size 800,600 --screenshot /tmp/lf.png http://10.0.2.2:18080/ ; echo ff-rc=$?: found 'ff-rc='
+>>> ls -l /tmp/lf.png; echo ls-done
+[driver] ls -l /tmp/lf.png; echo ls-done: found 'ls-done'
+>>> echo DRIVER_DONE_MARK
+[driver] done: found 'DRIVER_DONE_MARK'
+log logs/page-boot-45-ff-local-long.log 13739606

@@ -1,0 +1,85 @@
+# FUSION-TLS manifest -- generated 2026-12-12T17:55:25Z
+# kernel (pristine, unmodified):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# final root-task (delivered tree, run.sh reproduction):
+5c5b3ccf01096e36cd4dd779f8ae9de92ac8dff6f30fa3dc7b80dd291ed910c6  /tmp/opencode/sel4-direct7/fusion-tls/final-repro/proj/out/root-task.elf
+# sandbox cycle-6 root-task:
+ab5682c7d4c711b802f979d25d4770fdb5ef2454fd042b7a09142fbdcdc17ea9  /tmp/opencode/sel4-direct7/fusion-tls/proj-src/out/root-task.elf
+# delivered sources:
+efb31d20a442b8dc2a23bdb6f5169f52251779d717126014892143a21c8233e9  src/fusion-image-tls/build_openssl.sh
+bdb7f82195afa2442901e375d4d824d280968865c88ca32736b09ff27b238ae7  src/fusion-image-tls/build_rootfs.sh
+822a8323877e135b5ab1eef5fde2dae800f89ecef81bf74a3332c53f1d3c001b  src/fusion-image-tls/drive_fusion.py
+083ae6cb81520f9a8c0986f4bf682bbca2aecd02ea717c138231755b7458858b  src/fusion-image-tls/gen_ca_c.py
+2cbf7bd8af4171dbb3744bc0a6e56416691cf9fc0d2a1ef52e740f587ede2d80  src/fusion-image-tls/guest/gfx_app_sel4.c
+472e08eed5aa5b7344d903df3320973a8988fc1afe55325c97d7a1e9b68bdbe6  src/fusion-image-tls/guest/hello_dyn.c
+a91af2f4ddc9183cbaaf56ece59001f921f8b01fbe672156ed2ae6d0a0f864b6  src/fusion-image-tls/guest/hello_nopie.c
+3f4be04fa43c8e8fd897c6cde18bc2f4d093faae16c87069f15e304d7ea0c289  src/fusion-image-tls/guest/nettest.c
+a32c09bb93873051ad0f98f2dd8ed45a1a8f8068ba718e1de567279b313f3b5d  src/fusion-image-tls/guest/text_ui.c
+6ab0a06d4454eaa894e212ea0574d55c451ffba4db4f7b8df1ecb35f6951fe82  src/fusion-image-tls/guest/text_ui.h
+03b093f22ca4c82c3e049c4fad0b92b097d0c7e4e71321eff09902fe3bccb0a8  src/fusion-image-tls/guest/tlstest.c
+3e12b0d91bbe6fd4f41c75fab42c148bdd50914432a7371e2961f4087eed6922  src/fusion-image-tls/guest/uname_dyn.c
+48085768d3e9cd14fa18bafe8676c34b1245c08c3eb12a8c4bc59900fd27ee0a  src/fusion-image-tls/Makefile
+9bed364708fa6956a6260910ed2f5610506554e0d9f423de87e1982e2dba40d5  src/fusion-image-tls/README.md
+080285d8fe953dd681f5051db9c815294173cc27720325a6d75f02074afa61f4  src/fusion-image-tls/run.sh
+1614687db85862c121446e330dfcfd19352ffe399dd5260dc1e7f73f786f8fc1  src/fusion-image-tls/src/drive_pty.py
+28b58b44a42b339d26f3f8ebd42cb2442d1267d690c6fe8eb413ac84bd1e9b05  src/fusion-image-tls/src/dynamic_loader.c
+130eae7dd216f53fd9a8421bbbc7cdb61d3a2faf136da1f796ecece8f6f45710  src/fusion-image-tls/src/dynamic_loader.h
+0e9ff295c3214913c858da52775243e77ebb6b77d21ddabac7b7f763c1fb0576  src/fusion-image-tls/src/dynld_adapter.c
+2ff3d23b92616259376423cf37fc953fbc1c808c2296aa11172638d4281457be  src/fusion-image-tls/src/dynld_adapter.h
+d9049c13c519ab1c9ba2188a4b3efe6eef59db2651861272e436b4f53bdc3546  src/fusion-image-tls/src/f5/dns_min.c
+80f9d51f697d4e3747324ad3100686ae5fab0c07d9313c452116c352a2c0eaeb  src/fusion-image-tls/src/f5/dns_min.h
+085f261602eed63dc0464fbf207f170719891a066c65e898288a9069d3bbbf16  src/fusion-image-tls/src/f5/net_api.c
+cd0a4f6e8a6a5bf9e6c51f65f3db906f7391f03896a00929d830ed6f878e7a3b  src/fusion-image-tls/src/f5/net_api.h
+82cfe78369bcf30217a71c8cf40792d194d6c399d884ac359d662c004b3e9768  src/fusion-image-tls/src/f5/openssl_freestanding_stubs.c
+2a6fcbc5a3aa9d487f75e94c34eb7ff2b1ed1765379639fb38d42d38f69ba11b  src/fusion-image-tls/src/f5/tcpip_min.c
+741a7f42aae7a106b87647e28ce8ef9f441655a8772477bd1fbcfbe8bcca3d57  src/fusion-image-tls/src/f5/tcpip_min.h
+03938554b799de082b9d2bd187ea7bcfac2cf91d1c5c6a98033501cd07b7ac64  src/fusion-image-tls/src/f5/tls_client.c
+451eb289b02ee02f5439e74d921cba3b8433a8a4a2109df83b80bc10b48efbc6  src/fusion-image-tls/src/f5/tls_client.h
+37c2e277b2545bade0f56b40e93243318714e1d388de46b6b11adb794d414eca  src/fusion-image-tls/src/f5/virtio_net_legacy.c
+de04ddd4b8cc6de789e50ed6568d5355c9bc0aa87cf99faa09edf6f01ae11e60  src/fusion-image-tls/src/f5/virtio_net_legacy.h
+ecfccc46774a5c83a47f38f4beadebb5a534c3b329db5ab481b0930f899624b6  src/fusion-image-tls/src/gen_ramfs.py
+1d020dbef99fcde4deec2d2d034131a47b4cecf6b2cfe024a97df5d463da1611  src/fusion-image-tls/src/linker.ld
+03d46e2d339a380ab3715a7d4dac96fb363db36c6dbe24e15bcb88cf9ae0faa4  src/fusion-image-tls/src/root_main.c
+d869d584bd2dbccb8c6f495a27ef9b9d4f80ca5d5049ed9365e668cc25adc44b  src/fusion-image-tls/src/syscall_core.c
+c2b350bc1c7d985158dc479bfdfe16e44f6f64c611543f80caeb0410e5f6649e  src/fusion-image-tls/src/syscall_core.h
+061d587886450f93ad5a0c9eb25b26569d5a0c20763e0b4ddea543802da1f797  src/fusion-image-tls/src/syscall_names.h
+cffadf62e3a860c1c521e5813ac7b31cb0cfbfb3102c80d8d0077cdc33ec3f21  src/fusion-image-tls/test-certs/tls_cert.pem
+855b4f3abc0dcf672a8f86e1d33066d5297d3fd790f00fdc44cfae760397e585  src/fusion-image-tls/test-certs/tls_key.pem
+# delivered patch:
+1eb6e127efd905ba250b01026b1e31da66e5a7ba82d9ba274d4611d674504ea0  src/fusion-image-tls/fusion-tls.patch
+# evidence (logs, frames, servers, hostprobe):
+b128722c5ae9b456b7cd528d35cf624024452340d137cb915748c5812f33853f  evidence/final-vm4/fusion-tls/cycles/cycle1/qemu-boot.log
+6819ee295e8319d2ae16ad41865e00becdb2b5a06fd22ee50e2f97c09585eb41  evidence/final-vm4/fusion-tls/cycles/cycle1/run.log
+a397ab927ff3274f638f472f987f66f51191fd105cab450f1dd08229a7e25c92  evidence/final-vm4/fusion-tls/cycles/cycle2/frame-1.ppm
+a397ab927ff3274f638f472f987f66f51191fd105cab450f1dd08229a7e25c92  evidence/final-vm4/fusion-tls/cycles/cycle2/frame-2.ppm
+9acca957c117b9376a12fa055b181a854f242d2c54c21c4a2ba173cd407eb80e  evidence/final-vm4/fusion-tls/cycles/cycle2/qemu-boot.log
+97429e08b721a05382497f7c75498da5830b83258679258d96af9cd88f5db735  evidence/final-vm4/fusion-tls/cycles/cycle2/run.log
+ac6c877395d6e19b2b82b578ca17c532840210c721a11101bc2a457605b9297e  evidence/final-vm4/fusion-tls/cycles/cycle3/frame-1.ppm
+87cd1701b0f28d4fe1b7589b9ae63a5a31e875c772296781758d4c164ca821ec  evidence/final-vm4/fusion-tls/cycles/cycle3/frame-2.ppm
+4d9b1df3ede5d2877a46ecc8ca48600924e9b43471713a24dbf98e34ceea773d  evidence/final-vm4/fusion-tls/cycles/cycle3/qemu-boot.log
+288ae1f88c39b82adfb596e0ed627f36e37c42b63a6badc0b59216e95ac4d08f  evidence/final-vm4/fusion-tls/cycles/cycle3/run.log
+a397ab927ff3274f638f472f987f66f51191fd105cab450f1dd08229a7e25c92  evidence/final-vm4/fusion-tls/cycles/cycle4/frame-1.ppm
+a397ab927ff3274f638f472f987f66f51191fd105cab450f1dd08229a7e25c92  evidence/final-vm4/fusion-tls/cycles/cycle4/frame-2.ppm
+f29cdafb95976042b7b9f3b86db03140a30288862d64bfa9f8615aadd89787b3  evidence/final-vm4/fusion-tls/cycles/cycle4/qemu-boot.log
+2cdde9e1575f4569cdf6146c5a9723ffe222e62e63821b4ddfe7a5c13a620cb7  evidence/final-vm4/fusion-tls/cycles/cycle4/run.log
+a397ab927ff3274f638f472f987f66f51191fd105cab450f1dd08229a7e25c92  evidence/final-vm4/fusion-tls/cycles/cycle5/frame-1.ppm
+a397ab927ff3274f638f472f987f66f51191fd105cab450f1dd08229a7e25c92  evidence/final-vm4/fusion-tls/cycles/cycle5/frame-2.ppm
+a5a1e5ff9dd010de9f62b4e329bb2d5a0b95a30cb6069378fdd77fe2a88e6292  evidence/final-vm4/fusion-tls/cycles/cycle5/qemu-boot.log
+b47ea2d26ebee431321219c4c75350e072034e224362d038f7f1552cd9f81551  evidence/final-vm4/fusion-tls/cycles/cycle5/run.log
+ac6c877395d6e19b2b82b578ca17c532840210c721a11101bc2a457605b9297e  evidence/final-vm4/fusion-tls/cycles/cycle6/frame-1.ppm
+87cd1701b0f28d4fe1b7589b9ae63a5a31e875c772296781758d4c164ca821ec  evidence/final-vm4/fusion-tls/cycles/cycle6/frame-2.ppm
+8c22ccb204d14e646aabffa8e9583ff89671bc3e69eca936e7714d58feb19900  evidence/final-vm4/fusion-tls/cycles/cycle6/qemu-boot.log
+aa16008fc1e3da9e0fcd8c7759c352591e134a883b4242375826dfb359254967  evidence/final-vm4/fusion-tls/cycles/cycle6/run.log
+00821e8bbfbe988a0d2d1caae8fe164ae9443b769116ac0a40f11c419ba406f3  evidence/final-vm4/fusion-tls/final-repro/frame-1.ppm
+03d7ceb76fccae163377f5ad320442dd6c8c451c197d8940859c9896f22324fd  evidence/final-vm4/fusion-tls/final-repro/frame-2.ppm
+086f9603dc7bcb947b873d8f7e9149923749b8c58dca18f3c5f01550d1ccdb01  evidence/final-vm4/fusion-tls/final-repro/httpserver.log
+ba841b7c83a94c1cda6ae391ac80bad781aa09a15bf28f1991bc6d61459fe455  evidence/final-vm4/fusion-tls/final-repro/httpsserver.log
+7d06d16295f466029e495ace63f5f5492c87af7544117f6ccadb207bffaa1095  evidence/final-vm4/fusion-tls/final-repro/qemu-fusion-tls-boot.log
+5d7cbe2b90cbec7acfc80f85a9c76f24daafc69514fa97ee3f74020234c82deb  evidence/final-vm4/fusion-tls/final-repro/run.log
+d6497ef9cd6ec1c0d1e2066fbac70d3e872ea977ce9c9554a0b02e7aed1d8513  evidence/final-vm4/fusion-tls/hostprobe/arena-3MiB.log
+7782362c19fa899526c4ae0dffc3d97f3a8d558143824545e29c1ae811a222e1  evidence/final-vm4/fusion-tls/hostprobe/arena_host.c
+8a5325dbc76dec0e6768504927d69e47a5a4a13a1cadbd92a9b0880e05d70e3a  evidence/final-vm4/fusion-tls/hostprobe/fake_net.c
+4067cfe7a17d6bf234be285bcf25a9660d33caf3dcff7d147f6efec8342bb9f2  evidence/final-vm4/fusion-tls/hostprobe/main.c
+456b63037afb3823df1bc5353d2bab92e9cbd131d165b8d3ab0316a5f587beb3  evidence/final-vm4/fusion-tls/hostprobe/MEASUREMENTS.txt
+# RESULT.md:
+b9a5515f4dbacee2dec35b87a75bc66a905fa6e93f882b4568be6c45ed3dd51b  evidence/final-vm4/fusion-tls/RESULT.md

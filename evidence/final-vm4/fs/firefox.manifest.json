@@ -1,0 +1,968 @@
+{
+ "closure_list": "/home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/final-vm3/firefox/inventory/10-ldd-libxul-with-path.txt",
+ "closure_objects": 89,
+ "data_offset": 69632,
+ "dependentlibs": {
+  "path": "/usr/lib/firefox/dependentlibs.list",
+  "sha256": "621f575eaaf819dd0b18976c6a8a94d1caae95a9c748f4c9058a052395a4d173",
+  "size": 189
+ },
+ "entries": [
+  {
+   "mode": 420,
+   "offset": 69632,
+   "path": "/lib/x86_64-linux-gnu/libX11-xcb.so.1",
+   "sha256": "941ab0ca78131e168817049d4c9935bb0e29b584cf05b58c47e3071f1fa81cf8",
+   "size": 14024
+  },
+  {
+   "mode": 420,
+   "offset": 86016,
+   "path": "/lib/x86_64-linux-gnu/libX11.so.6",
+   "sha256": "edd2ddf6e00a81c40b8645f7dbb6d6603c6a0a78d583bdbe7491d8a84de6e3b6",
+   "size": 1302184
+  },
+  {
+   "mode": 420,
+   "offset": 1388544,
+   "path": "/lib/x86_64-linux-gnu/libXau.so.6",
+   "sha256": "8040da3f8516c1acfe39f04ff022480cdb273705ba5e7a4ca70bbdb1527cd67a",
+   "size": 18696
+  },
+  {
+   "mode": 420,
+   "offset": 1409024,
+   "path": "/lib/x86_64-linux-gnu/libXcomposite.so.1",
+   "sha256": "675c78d8d5b088a59ad4f8eb15419d0842b17caca3317a5e9f68573171ec5d61",
+   "size": 14464
+  },
+  {
+   "mode": 420,
+   "offset": 1425408,
+   "path": "/lib/x86_64-linux-gnu/libXcursor.so.1",
+   "sha256": "09bd5941a53ee7fb06898fa066709cf098df8e33a45042e065d2f8461d92672c",
+   "size": 43464
+  },
+  {
+   "mode": 420,
+   "offset": 1470464,
+   "path": "/lib/x86_64-linux-gnu/libXdamage.so.1",
+   "sha256": "6ff910fbde851ede163b9066671e1740e374df414591015d90770b99d5b3de4a",
+   "size": 14488
+  },
+  {
+   "mode": 420,
+   "offset": 1486848,
+   "path": "/lib/x86_64-linux-gnu/libXdmcp.so.6",
+   "sha256": "667d97d6da16016400ab10de9f83ef4ab209ceb6adf68ff9650225ec13e723b0",
+   "size": 26776
+  },
+  {
+   "mode": 420,
+   "offset": 1515520,
+   "path": "/lib/x86_64-linux-gnu/libXext.so.6",
+   "sha256": "2907e6a996465de5b32a0dd10534d4416b87f1dee5670aaa7b19301a1fc93f44",
+   "size": 77512
+  },
+  {
+   "mode": 420,
+   "offset": 1593344,
+   "path": "/lib/x86_64-linux-gnu/libXfixes.so.3",
+   "sha256": "89e5897f438456013d2297850a7558cd28c9ad1f6978447197568949fb6a0fd9",
+   "size": 26800
+  },
+  {
+   "mode": 420,
+   "offset": 1622016,
+   "path": "/lib/x86_64-linux-gnu/libXi.so.6",
+   "sha256": "c5fda30c3398badc51637fc2a34aa23c8b0c2fb8b7d4c076db8ab0c14797dbef",
+   "size": 80416
+  },
+  {
+   "mode": 420,
+   "offset": 1703936,
+   "path": "/lib/x86_64-linux-gnu/libXinerama.so.1",
+   "sha256": "dceff724f4f74c420116fa6a11ece62894af4fc0e74a2254c923ccc215e1a041",
+   "size": 14616
+  },
+  {
+   "mode": 420,
+   "offset": 1720320,
+   "path": "/lib/x86_64-linux-gnu/libXrandr.so.2",
+   "sha256": "bc6120a734d52e7f5e3611334e9f3cff0b3ce1b129bb20b6412ce8f0f62c049d",
+   "size": 47504
+  },
+  {
+   "mode": 420,
+   "offset": 1769472,
+   "path": "/lib/x86_64-linux-gnu/libXrender.so.1",
+   "sha256": "5cabe611491af463891e31f1fe339aa9d596ab67a742ad43fcc9b4badb202af8",
+   "size": 43600
+  },
+  {
+   "mode": 420,
+   "offset": 1814528,
+   "path": "/lib/x86_64-linux-gnu/libasound.so.2",
+   "sha256": "40559c1b9bb6928871a4455599de33e36e3dfc5bc6588b733dc38a48740a321e",
+   "size": 1088240
+  },
+  {
+   "mode": 420,
+   "offset": 2904064,
+   "path": "/lib/x86_64-linux-gnu/libatk-1.0.so.0",
+   "sha256": "d312f3dbed8f19037bf4d8581f0e41ddfe53796dc7abbc9b7f253495d472a923",
+   "size": 170064
+  },
+  {
+   "mode": 420,
+   "offset": 3076096,
+   "path": "/lib/x86_64-linux-gnu/libatk-bridge-2.0.so.0",
+   "sha256": "366fcd2f2cd9a77767855a7c25b00ffce57e6b55109a2bf800872f0337a28415",
+   "size": 243912
+  },
+  {
+   "mode": 420,
+   "offset": 3321856,
+   "path": "/lib/x86_64-linux-gnu/libatspi.so.0",
+   "sha256": "4af877d2d235b7eaab015abe6d81b82c82fe506a5d71403b9bbdfcbce99e8141",
+   "size": 235904
+  },
+  {
+   "mode": 420,
+   "offset": 3559424,
+   "path": "/lib/x86_64-linux-gnu/libblkid.so.1",
+   "sha256": "5a1189119105390acd80a0680f11bcfca68b87b2a000298ecc7f9146c54e79ba",
+   "size": 236592
+  },
+  {
+   "mode": 420,
+   "offset": 3796992,
+   "path": "/lib/x86_64-linux-gnu/libbrotlicommon.so.1",
+   "sha256": "f8cd338ec62f719333abd5cba29a6e0bdb4597dfdffed000ffb868b47e02f2e9",
+   "size": 141640
+  },
+  {
+   "mode": 420,
+   "offset": 3940352,
+   "path": "/lib/x86_64-linux-gnu/libbrotlidec.so.1",
+   "sha256": "d5060475e7259904af3600d01e809710305b296441815bcaa540119a66530a70",
+   "size": 51512
+  },
+  {
+   "mode": 420,
+   "offset": 3993600,
+   "path": "/lib/x86_64-linux-gnu/libbsd.so.0",
+   "sha256": "e86cd4f0019f42c2ba5e60602e0edc8694d2948377d98c3654d0f6bddb5254bb",
+   "size": 80888
+  },
+  {
+   "mode": 420,
+   "offset": 4075520,
+   "path": "/lib/x86_64-linux-gnu/libbz2.so.1.0",
+   "sha256": "cc08c9f50a8009ffd6391e0116a100369b11ca9238fa52392c019e6645b122a1",
+   "size": 78944
+  },
+  {
+   "mode": 493,
+   "offset": 4157440,
+   "path": "/lib/x86_64-linux-gnu/libc.so.6",
+   "sha256": "097407f53c91508039447fce0de01efeb60360abaa6508a47ec9023ff1d63514",
+   "size": 2125328
+  },
+  {
+   "mode": 420,
+   "offset": 6283264,
+   "path": "/lib/x86_64-linux-gnu/libcairo-gobject.so.2",
+   "sha256": "61b4b6cb475c8c2c4622fd1618981d466b716b11903255b68975830fa20d982c",
+   "size": 42920
+  },
+  {
+   "mode": 420,
+   "offset": 6328320,
+   "path": "/lib/x86_64-linux-gnu/libcairo.so.2",
+   "sha256": "3144bd5935aee427d6c191b6b6d0ebf9010fb6320295a7f73edd276bc6993f2d",
+   "size": 1321832
+  },
+  {
+   "mode": 420,
+   "offset": 7651328,
+   "path": "/lib/x86_64-linux-gnu/libcap.so.2",
+   "sha256": "6ac6abc86ac891c6e13486470e26f1d939f47fda9e6b5d5508a7f5ec881adc84",
+   "size": 51536
+  },
+  {
+   "mode": 420,
+   "offset": 7704576,
+   "path": "/lib/x86_64-linux-gnu/libdatrie.so.1",
+   "sha256": "507f33edbbc19b80637d6d66f8e3f62fac097d0b4e9ee6f6f23f535ecea26a61",
+   "size": 30792
+  },
+  {
+   "mode": 420,
+   "offset": 7737344,
+   "path": "/lib/x86_64-linux-gnu/libdbus-1.so.3",
+   "sha256": "6342399039c1d55dbe1ff3e02cf4d301ebc4585deda0dd68383f85db098b74ad",
+   "size": 317752
+  },
+  {
+   "mode": 420,
+   "offset": 8056832,
+   "path": "/lib/x86_64-linux-gnu/libdl.so.2",
+   "sha256": "a03f5dd0fc276036fcd3c8f593857efee86d5c134dad1db65c5a95f8fddae719",
+   "size": 14408
+  },
+  {
+   "mode": 420,
+   "offset": 8073216,
+   "path": "/lib/x86_64-linux-gnu/libepoxy.so.0",
+   "sha256": "5fc7dd1ea433bfe5f1fd9854e66246bdb44e0cbf148707121c5f4c99fe11be29",
+   "size": 1189616
+  },
+  {
+   "mode": 420,
+   "offset": 9265152,
+   "path": "/lib/x86_64-linux-gnu/libexpat.so.1",
+   "sha256": "6bdc76c89ac6c39e0592f6597bc47413449ebedf9b66d05398b1e0855ab6f0ee",
+   "size": 190728
+  },
+  {
+   "mode": 420,
+   "offset": 9457664,
+   "path": "/lib/x86_64-linux-gnu/libffi.so.8",
+   "sha256": "00f593fe192f2851b8ce23b25cec2488d769beb5a8f63e8c9e563071e1075153",
+   "size": 47672
+  },
+  {
+   "mode": 420,
+   "offset": 9506816,
+   "path": "/lib/x86_64-linux-gnu/libfontconfig.so.1",
+   "sha256": "a94b4059b27766f563894c8f7e61762b6f6b2e25c59ef36b730164d4b75c6c98",
+   "size": 325712
+  },
+  {
+   "mode": 420,
+   "offset": 9834496,
+   "path": "/lib/x86_64-linux-gnu/libfreetype.so.6",
+   "sha256": "992dac80abe3a3854f3eb2668da4207c029664ceca5f122ddb46e2a8169e9499",
+   "size": 833608
+  },
+  {
+   "mode": 420,
+   "offset": 10670080,
+   "path": "/lib/x86_64-linux-gnu/libfribidi.so.0",
+   "sha256": "550020af7ff4f77e3f05500e71051b676ee76f530479c2a836dfe899fcaf8395",
+   "size": 121144
+  },
+  {
+   "mode": 420,
+   "offset": 10792960,
+   "path": "/lib/x86_64-linux-gnu/libgcc_s.so.1",
+   "sha256": "96c052980c61f341ed58c5286b8c4f14d798ddfd83bd72a2e80a4a8262b0a76f",
+   "size": 183024
+  },
+  {
+   "mode": 420,
+   "offset": 10977280,
+   "path": "/lib/x86_64-linux-gnu/libgcrypt.so.20",
+   "sha256": "6ad6d7007ee1ad8319eb18ba9a512cf09dda49396a303774c68b47477020bad4",
+   "size": 1345072
+  },
+  {
+   "mode": 420,
+   "offset": 12324864,
+   "path": "/lib/x86_64-linux-gnu/libgdk-3.so.0",
+   "sha256": "0b52fb8111e4baf38d469d1fa0b0c49f166faa41bbcde1494221232302829dea",
+   "size": 1022416
+  },
+  {
+   "mode": 420,
+   "offset": 13348864,
+   "path": "/lib/x86_64-linux-gnu/libgdk_pixbuf-2.0.so.0",
+   "sha256": "f9f51980f9d8978507c3637fa5d4e89f9910d01d74c91905f27158efca27279d",
+   "size": 186744
+  },
+  {
+   "mode": 420,
+   "offset": 13537280,
+   "path": "/lib/x86_64-linux-gnu/libgio-2.0.so.0",
+   "sha256": "373801faa40cd4eb46a40ce02bd0945b4905160a59894b600636e0fadfb78f2b",
+   "size": 1887632
+  },
+  {
+   "mode": 420,
+   "offset": 15425536,
+   "path": "/lib/x86_64-linux-gnu/libglib-2.0.so.0",
+   "sha256": "448d9d271e77a7f6c4d057336df40c34b02c794f551caf8fa03b5122f25e601b",
+   "size": 1343056
+  },
+  {
+   "mode": 420,
+   "offset": 16769024,
+   "path": "/lib/x86_64-linux-gnu/libgmodule-2.0.so.0",
+   "sha256": "1d3459ce2cd1a1fd276b08f75aa191597ece3e44bbe12ddd6bf0fe1dc8c27181",
+   "size": 22736
+  },
+  {
+   "mode": 420,
+   "offset": 16793600,
+   "path": "/lib/x86_64-linux-gnu/libgobject-2.0.so.0",
+   "sha256": "2bf396b14b469ca2eed46a785b3bc0bd1fd979261c6bf505bc4debdcd0a6870a",
+   "size": 399752
+  },
+  {
+   "mode": 420,
+   "offset": 17195008,
+   "path": "/lib/x86_64-linux-gnu/libgpg-error.so.0",
+   "sha256": "6cb18a007bfcb623029f4528a36b46578fea7dc34c2b505b8e6e0d99e6348cd1",
+   "size": 149760
+  },
+  {
+   "mode": 420,
+   "offset": 17346560,
+   "path": "/lib/x86_64-linux-gnu/libgraphite2.so.3",
+   "sha256": "fcfaf843b25b58b88319ced52f826fc8213a661f3693c916f88641eddffe05b8",
+   "size": 149776
+  },
+  {
+   "mode": 420,
+   "offset": 17498112,
+   "path": "/lib/x86_64-linux-gnu/libgtk-3.so.0",
+   "sha256": "0611fd19d1354a39a7cfafceffa3bdf4289d4c497c7f69ff337f86e99cf37d93",
+   "size": 8156632
+  },
+  {
+   "mode": 420,
+   "offset": 25657344,
+   "path": "/lib/x86_64-linux-gnu/libharfbuzz.so.0",
+   "sha256": "c7d363532f53305c05ed129850c4cd93da1874f671f96cecdfba058570f75443",
+   "size": 1101752
+  },
+  {
+   "mode": 420,
+   "offset": 26759168,
+   "path": "/lib/x86_64-linux-gnu/libjpeg.so.8",
+   "sha256": "ac09f2cd6f8a3b8e3cb123999ce275f9bcbe31c6cf9e20212c8f297772591d15",
+   "size": 534592
+  },
+  {
+   "mode": 420,
+   "offset": 27295744,
+   "path": "/lib/x86_64-linux-gnu/liblz4.so.1",
+   "sha256": "40bffd0a098387368b16b992abd5f7cf43c0fa2f05cabe5a6d483719554adfda",
+   "size": 137440
+  },
+  {
+   "mode": 420,
+   "offset": 27435008,
+   "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
+   "sha256": "26b37d25f7ca2a2d348de8ecabacda12e921cd933b21fa069a179760db77219d",
+   "size": 202904
+  },
+  {
+   "mode": 420,
+   "offset": 27639808,
+   "path": "/lib/x86_64-linux-gnu/libm.so.6",
+   "sha256": "9f251faba7797b5ff70da47a84169d1d1d3f31516660f55cf301bb5647222416",
+   "size": 952616
+  },
+  {
+   "mode": 420,
+   "offset": 28594176,
+   "path": "/lib/x86_64-linux-gnu/libmd.so.0",
+   "sha256": "423e18586b6ea740f4465afd64f7a9a4cb7264ed979c8e7256f9085af5345fef",
+   "size": 55536
+  },
+  {
+   "mode": 420,
+   "offset": 28651520,
+   "path": "/lib/x86_64-linux-gnu/libmount.so.1",
+   "sha256": "20c91557f09f92002a823c23753689de4b20d6fe32283fd42a7bbfb87b96bf56",
+   "size": 309960
+  },
+  {
+   "mode": 420,
+   "offset": 28962816,
+   "path": "/lib/x86_64-linux-gnu/libpango-1.0.so.0",
+   "sha256": "44fbb30ec8f9b2621095bad0d27cc15cec39245133124a44e8abc45193cbb493",
+   "size": 433912
+  },
+  {
+   "mode": 420,
+   "offset": 29396992,
+   "path": "/lib/x86_64-linux-gnu/libpangocairo-1.0.so.0",
+   "sha256": "229b50cdc7e7675000815e18338189db6f03fd564baaa4d0f257dbbe34f14652",
+   "size": 67712
+  },
+  {
+   "mode": 420,
+   "offset": 29466624,
+   "path": "/lib/x86_64-linux-gnu/libpangoft2-1.0.so.0",
+   "sha256": "cfcd528cfb737212719b3273b433b7fe35b6528acbb08c2223a486449314d629",
+   "size": 108536
+  },
+  {
+   "mode": 420,
+   "offset": 29577216,
+   "path": "/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+   "sha256": "6075a70c30fd7216b9214ae50f2def0ce835092b034088ed9bd64c6a376c740f",
+   "size": 625344
+  },
+  {
+   "mode": 420,
+   "offset": 30203904,
+   "path": "/lib/x86_64-linux-gnu/libpixman-1.so.0",
+   "sha256": "73aa0daeedb7228754d798b194e2ff69c8b82a689b9aa4f1d8ab32a8763b0cc5",
+   "size": 710832
+  },
+  {
+   "mode": 420,
+   "offset": 30916608,
+   "path": "/lib/x86_64-linux-gnu/libpng16.so.16",
+   "sha256": "89c0c6569a8c00480d451401ad4c0a74942e62dc57f229a970592fdc5adb29e8",
+   "size": 223304
+  },
+  {
+   "mode": 420,
+   "offset": 31141888,
+   "path": "/lib/x86_64-linux-gnu/libpthread.so.0",
+   "sha256": "2dbaaf1b803c26fb3d9c683a151de943e9a18cdaadc1ccdb8eaa320e4f7c1495",
+   "size": 14408
+  },
+  {
+   "mode": 420,
+   "offset": 31158272,
+   "path": "/lib/x86_64-linux-gnu/libresolv.so.2",
+   "sha256": "aded3d9bf137deb833fba5213e9fb5febb5e4a8f1f54724e74a1094d30c014a3",
+   "size": 64008
+  },
+  {
+   "mode": 420,
+   "offset": 31223808,
+   "path": "/lib/x86_64-linux-gnu/librt.so.1",
+   "sha256": "873e6886ec80b27fa32de968c4e0f1a3b9748c6552e36dc689af2ff63c0788bb",
+   "size": 14624
+  },
+  {
+   "mode": 420,
+   "offset": 31240192,
+   "path": "/lib/x86_64-linux-gnu/libselinux.so.1",
+   "sha256": "0ec0843463f90e227b0e138e1f379774f50b5514bd7f5dbd4c8a87aca0aa6670",
+   "size": 174472
+  },
+  {
+   "mode": 420,
+   "offset": 31416320,
+   "path": "/lib/x86_64-linux-gnu/libstdc++.so.6",
+   "sha256": "a0a19f42e7000e42d63823b037626f771c2ee79be75869aed9bb16b011cc70e1",
+   "size": 2592224
+  },
+  {
+   "mode": 420,
+   "offset": 34009088,
+   "path": "/lib/x86_64-linux-gnu/libsystemd.so.0",
+   "sha256": "b5a4dfe246bfe8a13a465791369e754cd90e6e2bfcc86f69f874e884e2b1e64a",
+   "size": 910592
+  },
+  {
+   "mode": 420,
+   "offset": 34922496,
+   "path": "/lib/x86_64-linux-gnu/libthai.so.0",
+   "sha256": "1a72e318418dc0ee6014401de9d9976516fe127358c07c305e1198b9814e2b31",
+   "size": 41152
+  },
+  {
+   "mode": 420,
+   "offset": 34967552,
+   "path": "/lib/x86_64-linux-gnu/libwayland-client.so.0",
+   "sha256": "1c22abb422953442aa12822ea51ac76d1c8be92ed143e0159e0f830776cde2b2",
+   "size": 64776
+  },
+  {
+   "mode": 420,
+   "offset": 35033088,
+   "path": "/lib/x86_64-linux-gnu/libwayland-cursor.so.0",
+   "sha256": "bcb52f21ed9a07af67795de01143fc5562939e584b5945ebbec60c054660e9f5",
+   "size": 35352
+  },
+  {
+   "mode": 420,
+   "offset": 35069952,
+   "path": "/lib/x86_64-linux-gnu/libwayland-egl.so.1",
+   "sha256": "f62e5dae4e63cb43e0210f08ef74dd379f0cd87eafbe569998fe6e1c4a820a10",
+   "size": 14344
+  },
+  {
+   "mode": 420,
+   "offset": 35086336,
+   "path": "/lib/x86_64-linux-gnu/libxcb-render.so.0",
+   "sha256": "35fdef7a90d7f44a0ad9cb259c9ee22f04a48cb064ceb1fc7d17be815acab327",
+   "size": 55528
+  },
+  {
+   "mode": 420,
+   "offset": 35143680,
+   "path": "/lib/x86_64-linux-gnu/libxcb-shm.so.0",
+   "sha256": "ad78a7b22409685ca82e54346c2b9465d697f303e69e74a9c1693bb206e319df",
+   "size": 14552
+  },
+  {
+   "mode": 420,
+   "offset": 35160064,
+   "path": "/lib/x86_64-linux-gnu/libxcb.so.1",
+   "sha256": "7958a0136b121bdc4c708968569ad152a9ed208ab026e2537b1005dde64ca440",
+   "size": 162392
+  },
+  {
+   "mode": 420,
+   "offset": 35323904,
+   "path": "/lib/x86_64-linux-gnu/libxkbcommon.so.0",
+   "sha256": "3eb6c7315985803a7c72cb81aa3293b763e6cfc907b70b7b2f641c2827cd90f9",
+   "size": 293432
+  },
+  {
+   "mode": 420,
+   "offset": 35618816,
+   "path": "/lib/x86_64-linux-gnu/libz.so.1",
+   "sha256": "f61677c7bdb7c2aa2a243ea781bfd16afcb361cede7b4ef76127a9d8eb9a5242",
+   "size": 113000
+  },
+  {
+   "mode": 420,
+   "offset": 35733504,
+   "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+   "sha256": "05321a36c964ac042689b635bb13a90d4cc550c4d4cef8d099f8f3a413333114",
+   "size": 755864
+  },
+  {
+   "mode": 493,
+   "offset": 36491264,
+   "path": "/lib64/ld-linux-x86-64.so.2",
+   "sha256": "bc3a160bc03c5b3d03f8eefada00cc99cb9dee5b0c1057565551b667e087df64",
+   "size": 236616
+  },
+  {
+   "mode": 420,
+   "offset": 36728832,
+   "path": "/usr/lib/firefox/application.ini",
+   "sha256": "e85cb5155b50e773f12709b51bc266e7c607463af44dbb0c3dad0cc9356f0664",
+   "size": 891
+  },
+  {
+   "mode": 420,
+   "offset": 36732928,
+   "path": "/usr/lib/firefox/browser/chrome/icons/default/default128.png",
+   "sha256": "9926bbb47e152c9747c8e7fbe9d7679fbcf221a4aa13400cbf1d2da3210d1b20",
+   "size": 13513
+  },
+  {
+   "mode": 420,
+   "offset": 36749312,
+   "path": "/usr/lib/firefox/browser/chrome/icons/default/default16.png",
+   "sha256": "742a5ed5a88075540a018629b6c4ee7f39a6fc89f4d75c2c136e002204ac024b",
+   "size": 722
+  },
+  {
+   "mode": 420,
+   "offset": 36753408,
+   "path": "/usr/lib/firefox/browser/chrome/icons/default/default32.png",
+   "sha256": "e4e889d71d93c2a171cbd92ca2fba2fca3a04ab61e6fc8a703683cf4e3d83ba1",
+   "size": 1948
+  },
+  {
+   "mode": 420,
+   "offset": 36757504,
+   "path": "/usr/lib/firefox/browser/chrome/icons/default/default48.png",
+   "sha256": "d9df64a49f932e5f7c8e1f5fccc0b998dafb57f9a7ed2ac9a8e4a43bed45eb1a",
+   "size": 3448
+  },
+  {
+   "mode": 420,
+   "offset": 36761600,
+   "path": "/usr/lib/firefox/browser/chrome/icons/default/default64.png",
+   "sha256": "12130ce8511f4a348c25380ba9b70b80b2ff0680e4ee801367bf0dbb5e94c00a",
+   "size": 5459
+  },
+  {
+   "mode": 420,
+   "offset": 36769792,
+   "path": "/usr/lib/firefox/browser/omni.ja",
+   "sha256": "fe02ab862750b08fc08e39a155ba7dafafb890f4bb4c8eeee16b7475ab767958",
+   "size": 55850751
+  },
+  {
+   "mode": 493,
+   "offset": 92622848,
+   "path": "/usr/lib/firefox/crashhelper",
+   "sha256": "1ef7b2bdd971eaa2b14d55ef9df7170ba0ba9a1c84281a6f00beee53c0dbf3fd",
+   "size": 3573256
+  },
+  {
+   "mode": 493,
+   "offset": 96198656,
+   "path": "/usr/lib/firefox/crashreporter",
+   "sha256": "90c3d6587958180dd68711766966919a2527d33d961598f4e43ac49669f9cf36",
+   "size": 5778192
+  },
+  {
+   "mode": 420,
+   "offset": 101978112,
+   "path": "/usr/lib/firefox/defaults/pref/channel-prefs.js",
+   "sha256": "7d9d37eff1dc4e59a6437026602f1953ef58ee46ff3d81dbb8e13b0fd0bec86b",
+   "size": 429
+  },
+  {
+   "mode": 420,
+   "offset": 101982208,
+   "path": "/usr/lib/firefox/dependentlibs.list",
+   "sha256": "621f575eaaf819dd0b18976c6a8a94d1caae95a9c748f4c9058a052395a4d173",
+   "size": 189
+  },
+  {
+   "mode": 420,
+   "offset": 101986304,
+   "path": "/usr/lib/firefox/distribution/distribution.ini",
+   "sha256": "08265ffc137f9617eb109fd818ad591ae61e56ec7d6e203bbbd91c359f041d0d",
+   "size": 450
+  },
+  {
+   "mode": 420,
+   "offset": 101990400,
+   "path": "/usr/lib/firefox/distribution/extensions/langpack-en-CA@firefox.mozilla.org.xpi",
+   "sha256": "ae1baf8357aab85b8e16dbca881f740f0826a507ae7f0cd1e125285043b48971",
+   "size": 491534
+  },
+  {
+   "mode": 420,
+   "offset": 102486016,
+   "path": "/usr/lib/firefox/distribution/extensions/langpack-en-GB@firefox.mozilla.org.xpi",
+   "sha256": "ac845a9c9f138f50343ae891f247aae3ffdf92453fc3fc3ac8010b68ddaf3880",
+   "size": 491894
+  },
+  {
+   "mode": 420,
+   "offset": 102981632,
+   "path": "/usr/lib/firefox/distribution/extensions/langpack-es-AR@firefox.mozilla.org.xpi",
+   "sha256": "68ad55aa6ce1bf452d4566e93590519987fabba1f4759a1d3e6034bb33161f4e",
+   "size": 533760
+  },
+  {
+   "mode": 420,
+   "offset": 103518208,
+   "path": "/usr/lib/firefox/distribution/extensions/langpack-es-CL@firefox.mozilla.org.xpi",
+   "sha256": "b15d23e29c1ee4643fc6197c6cba3d220d4ffa527ecf5a6a2503fe48d5e61816",
+   "size": 533410
+  },
+  {
+   "mode": 420,
+   "offset": 104054784,
+   "path": "/usr/lib/firefox/distribution/extensions/langpack-es-ES@firefox.mozilla.org.xpi",
+   "sha256": "c713fe1fae6eefb610f4b56ef89ee6c4e68342f2bca8f657231b986d03fae83d",
+   "size": 536455
+  },
+  {
+   "mode": 420,
+   "offset": 104591360,
+   "path": "/usr/lib/firefox/distribution/extensions/langpack-es-MX@firefox.mozilla.org.xpi",
+   "sha256": "8c99b3e2cc85791628bed1d2c4629b326362f676ea4201b25ebf53063b8b9ada",
+   "size": 529118
+  },
+  {
+   "mode": 493,
+   "offset": 105123840,
+   "path": "/usr/lib/firefox/firefox",
+   "sha256": "fc49b1e88dea0c87947672010b8b4f2ddcb41771f7d8f9b974e98422bd661b8c",
+   "size": 5520
+  },
+  {
+   "mode": 493,
+   "offset": 105132032,
+   "path": "/usr/lib/firefox/firefox-bin",
+   "sha256": "9534071a9ea674221b5a88b5b905696a84a112af378763185dbd2ba291cfee76",
+   "size": 659768
+  },
+  {
+   "mode": 420,
+   "offset": 105795584,
+   "path": "/usr/lib/firefox/firefox-bin.sig",
+   "sha256": "b6dff4efc835acbc68f6febe88e2c4104c4f035142e2abcb6f157d832b22edeb",
+   "size": 1449
+  },
+  {
+   "mode": 420,
+   "offset": 105799680,
+   "path": "/usr/lib/firefox/firefox.sig",
+   "sha256": "236a81a70cc925079a78c985431a714c510c6b5166eae682300abd31f611a85d",
+   "size": 1449
+  },
+  {
+   "mode": 420,
+   "offset": 105803776,
+   "path": "/usr/lib/firefox/fonts/TwemojiMozilla.ttf",
+   "sha256": "6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e",
+   "size": 1474284
+  },
+  {
+   "mode": 493,
+   "offset": 107278336,
+   "path": "/usr/lib/firefox/gfxtest",
+   "sha256": "1f43cdfe1212a84757523d587e192cced0c8f5205da62eef206e98136602b2fa",
+   "size": 44984
+  },
+  {
+   "mode": 420,
+   "offset": 107323392,
+   "path": "/usr/lib/firefox/gmp-clearkey/0.1/libclearkey.so",
+   "sha256": "e076c7b5b377fce315e6e692dec5853c3087fa79e6cdb5d2caa91edbaae3f3fa",
+   "size": 84184
+  },
+  {
+   "mode": 420,
+   "offset": 107409408,
+   "path": "/usr/lib/firefox/gmp-clearkey/0.1/libclearkey.so.sig",
+   "sha256": "c200e39378bf8656988b63eb3a0d61800d51eabde52f018588e2973d74a3f363",
+   "size": 1449
+  },
+  {
+   "mode": 420,
+   "offset": 107413504,
+   "path": "/usr/lib/firefox/gmp-clearkey/0.1/manifest.json",
+   "sha256": "b7d65e60cccb80ffb2e95b5ae7e355d2c8c37575e886eef4325ca04fa7ba68fc",
+   "size": 225
+  },
+  {
+   "mode": 420,
+   "offset": 107417600,
+   "path": "/usr/lib/firefox/icons/updater.png",
+   "sha256": "cab5e9bc9511b0690e696b378efa6753705b1182660d9829f5b3dc9f0398e5cc",
+   "size": 2153
+  },
+  {
+   "mode": 420,
+   "offset": 107421696,
+   "path": "/usr/lib/firefox/is-packaged-app",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  {
+   "mode": 420,
+   "offset": 107421696,
+   "path": "/usr/lib/firefox/libfreeblpriv3.so",
+   "sha256": "c32e490e3bd858e74e65024ba2fb230556c7f238874804d905afb0ef1087c20f",
+   "size": 1490624
+  },
+  {
+   "mode": 420,
+   "offset": 108912640,
+   "path": "/usr/lib/firefox/libgkcodecs.so",
+   "sha256": "3c9ed227227cc941c8b57b07f1a1af9097ce19dabe1bebd21ebdd7f914e52062",
+   "size": 9368152
+  },
+  {
+   "mode": 420,
+   "offset": 118284288,
+   "path": "/usr/lib/firefox/liblgpllibs.so",
+   "sha256": "53b1e563c8a962772587ab2b190a0076440c040a15ba72204b41082aab7bfcc0",
+   "size": 152552
+  },
+  {
+   "mode": 420,
+   "offset": 118439936,
+   "path": "/usr/lib/firefox/libmozavcodec.so",
+   "sha256": "4fa364c23063227ae06dee4785c5eee2dbfa6e565b61d4e52ce72f3e85d29ce4",
+   "size": 3976736
+  },
+  {
+   "mode": 420,
+   "offset": 122417152,
+   "path": "/usr/lib/firefox/libmozavutil.so",
+   "sha256": "b5258f6403663541ebad64460133c9116adea230175fd1a19b84dc3fb819f48f",
+   "size": 686992
+  },
+  {
+   "mode": 420,
+   "offset": 123105280,
+   "path": "/usr/lib/firefox/libmozgtk.so",
+   "sha256": "267b4ee9bf8f58ab70f5c5c267a9435f34dcc1b62005ec85361f6aab7735ae9b",
+   "size": 4576
+  },
+  {
+   "mode": 420,
+   "offset": 123113472,
+   "path": "/usr/lib/firefox/libmozinference.so",
+   "sha256": "4c8a4526dc91ff9cbed26e7626eec438236a8499ef7c30277a5cfc4f905a53cf",
+   "size": 3109288
+  },
+  {
+   "mode": 420,
+   "offset": 126226432,
+   "path": "/usr/lib/firefox/libmozsandbox.so",
+   "sha256": "f821dc7d945b351f8079d7601e04a8e32f44375f334e6aaa392e38729b76c687",
+   "size": 231128
+  },
+  {
+   "mode": 420,
+   "offset": 126459904,
+   "path": "/usr/lib/firefox/libmozsqlite3.so",
+   "sha256": "81317a9181200bfd428c71eba151c6b5945673d6ae106a7ba7bd599c5fff713f",
+   "size": 1556688
+  },
+  {
+   "mode": 420,
+   "offset": 128020480,
+   "path": "/usr/lib/firefox/libmozwayland.so",
+   "sha256": "a2de5786f7b4fa245278344c75eb4c8155a7cbf09e83c7540a325f061a30b9c0",
+   "size": 13392
+  },
+  {
+   "mode": 420,
+   "offset": 128036864,
+   "path": "/usr/lib/firefox/libnspr4.so",
+   "sha256": "68e588d2ea7d15e3c24dc563375e0c6a064ceed71299987e7d1fd2c5bbef1e21",
+   "size": 218736
+  },
+  {
+   "mode": 420,
+   "offset": 128258048,
+   "path": "/usr/lib/firefox/libnss3.so",
+   "sha256": "2a5c449f955fc960332ebf0d7797d7dd914cdbd38ae7744b9da7ff9ba19c408e",
+   "size": 832160
+  },
+  {
+   "mode": 420,
+   "offset": 129093632,
+   "path": "/usr/lib/firefox/libnssutil3.so",
+   "sha256": "ec9d27b80da45c64f19c2ba6cafc25a59195c7b3da6fadbc1431c542b4b2e5aa",
+   "size": 196408
+  },
+  {
+   "mode": 420,
+   "offset": 129290240,
+   "path": "/usr/lib/firefox/libonnxruntime.so",
+   "sha256": "ebd232f8649a313d04e425e48aaa38c4ef7e54d58311aca7a16328ab7a166054",
+   "size": 14458896
+  },
+  {
+   "mode": 420,
+   "offset": 143753216,
+   "path": "/usr/lib/firefox/libplc4.so",
+   "sha256": "bf09d1b5be7b97d5a63d187f6f4d54720174c26c381f7c6ed77b8cc5879f8a47",
+   "size": 16360
+  },
+  {
+   "mode": 420,
+   "offset": 143769600,
+   "path": "/usr/lib/firefox/libplds4.so",
+   "sha256": "9aecde825895a86db289da00e9c45aa1ee5b174e5e998c5dbb559b39b1ec0a93",
+   "size": 12424
+  },
+  {
+   "mode": 420,
+   "offset": 143785984,
+   "path": "/usr/lib/firefox/libsmime3.so",
+   "sha256": "92ea11384737fcc6f6cd50d2435b52ada8be987fafd76d6d708d8deaa71924b9",
+   "size": 182000
+  },
+  {
+   "mode": 420,
+   "offset": 143970304,
+   "path": "/usr/lib/firefox/libsoftokn3.so",
+   "sha256": "217e08d56e4b0c6d45bd2fcbf151b6ca2fe5edf60297db05d79419cd3c470ed7",
+   "size": 402400
+  },
+  {
+   "mode": 420,
+   "offset": 144375808,
+   "path": "/usr/lib/firefox/libssl3.so",
+   "sha256": "a1d161c5fb4197533fb299e5a7366a99aa9e4fc37b24fe180260f6c41aeb5ff3",
+   "size": 499720
+  },
+  {
+   "mode": 420,
+   "offset": 144879616,
+   "path": "/usr/lib/firefox/libxul.so",
+   "sha256": "6e13445d8c5dd1844f529318ecaac5ab79846dfd519dfebf3b36cb02bc7d01f4",
+   "size": 191973944
+  },
+  {
+   "mode": 420,
+   "offset": 336855040,
+   "path": "/usr/lib/firefox/libxul.so.sig",
+   "sha256": "7c12833b3e94efb21dd902b6e2e6a0e3f7b946bd2104e45d6b4ff96b3d546ebb",
+   "size": 1449
+  },
+  {
+   "mode": 420,
+   "offset": 336859136,
+   "path": "/usr/lib/firefox/omni.ja",
+   "sha256": "8d69fb357bdb4f27775d9934811d30ee53d2c1a9829ac85e087c367ff63ea739",
+   "size": 49783034
+  },
+  {
+   "mode": 493,
+   "offset": 386646016,
+   "path": "/usr/lib/firefox/pingsender",
+   "sha256": "e87bfbafc5a029f9e47f8998ff592360301d888d32e1f2334883a446def4f702",
+   "size": 703264
+  },
+  {
+   "mode": 420,
+   "offset": 387350528,
+   "path": "/usr/lib/firefox/platform.ini",
+   "sha256": "f773cb2e36a9d4c2a7266234ae91cbd5a034ba8d15a8a51a4ceaccaa690b1420",
+   "size": 165
+  },
+  {
+   "mode": 420,
+   "offset": 387354624,
+   "path": "/usr/lib/firefox/precomplete",
+   "sha256": "2e0986f16f4e1c2a9f9cb55910f3daa74e9998ad0fabc28c261d065b07b94f8e",
+   "size": 1535
+  },
+  {
+   "mode": 420,
+   "offset": 387358720,
+   "path": "/usr/lib/firefox/removed-files",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  {
+   "mode": 420,
+   "offset": 387358720,
+   "path": "/usr/lib/firefox/update-settings.ini",
+   "sha256": "c18489344fdc21ae366b4d957a0b9f11be772483ca46f9ffab6ed0356f946513",
+   "size": 132
+  },
+  {
+   "mode": 493,
+   "offset": 387362816,
+   "path": "/usr/lib/firefox/updater",
+   "sha256": "210bfb9d31aaf2cbeb67c6c51dcbb73c558f4ad214a7e43773cb3f7dff022733",
+   "size": 313504
+  },
+  {
+   "mode": 420,
+   "offset": 387678208,
+   "path": "/usr/lib/firefox/updater.ini",
+   "sha256": "334f5b32d0bc780eade423fdcbbf266b7a8d6308de78079a45e567e06f77f37b",
+   "size": 638
+  }
+ ],
+ "entry_count": 134,
+ "entry_size": 512,
+ "firefox_dir": "/usr/lib/firefox",
+ "format": "FF-FS v1",
+ "header_offset": 0,
+ "image": "work/img/firefox.img",
+ "image_sha256": "bb5d278948587e920c635e0174cb08f45293e069d74b2b3d6e4068c35a79a51e",
+ "image_size": 387682304,
+ "index_offset": 512,
+ "libxul": {
+  "elf_header_64": "7f454c4602010100000000000000000003003e000100000000000000000000004000000000000000f840710b0000000000000000400038000b00400025002300",
+  "elf_header_sha256": "dcdbcddafcb8246fea2f5b439472761014524aa139ce6a9209eabfc9c2ec4140",
+  "path": "/usr/lib/firefox/libxul.so",
+  "range_104857600_1048576_sha256": "9fd151eb50666363fd1c547ad43dfa5c577bba0c5f6d3c1e4e14932f0aeff551",
+  "range_104869945_777_sha256": "e90eef294c98f173dc864d036f4144c17c9e832f5cceec6b5131366b7b6f98b1",
+  "sha256": "6e13445d8c5dd1844f529318ecaac5ab79846dfd519dfebf3b36cb02bc7d01f4",
+  "size": 191973944
+ }
+}

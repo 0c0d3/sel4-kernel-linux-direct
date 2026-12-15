@@ -1,0 +1,3587 @@
+diff -ruN w1/guest/clone3_direct.c fin/guest/clone3_direct.c
+--- w1/guest/clone3_direct.c	1969-12-31 21:00:00.000000000 -0300
++++ fin/guest/clone3_direct.c	2026-12-12 13:41:50.151899179 -0300
+@@ -0,0 +1,82 @@
++/* clone3_direct.c -- raw clone3(CLONE_THREAD|CLONE_VM|CLONE_SETTLS) test.
++ * Static build (no F4 loader): isolates the thread syscall from ld.so.
++ * Child enters child_entry on its own stack, sets a flag and exits (syscall 60).
++ * Parent polls with usleep, then prints CLONE3_OK tid=<tid>.
++ */
++#define _GNU_SOURCE
++#include <stdint.h>
++#include <stdio.h>
++#include <unistd.h>
++#include <sys/syscall.h>
++
++#define CLONE_VM             0x00000100ULL
++#define CLONE_FS             0x00000200ULL
++#define CLONE_FILES          0x00000400ULL
++#define CLONE_SIGHAND        0x00000800ULL
++#define CLONE_THREAD         0x00010000ULL
++#define CLONE_SYSVSEM        0x00040000ULL
++#define CLONE_SETTLS         0x00080000ULL
++#define CLONE_PARENT_SETTID  0x00100000ULL
++#define CLONE_CHILD_CLEARTID 0x00200000ULL
++
++struct clone_args {
++    uint64_t flags, pidfd, child_tid, parent_tid, exit_signal;
++    uint64_t stack, stack_size, tls, set_tid, set_tid_size, cgroup;
++};
++
++static volatile int child_ran;
++static volatile int child_tid;
++static unsigned char child_stack[65536] __attribute__((aligned(16)));
++
++static void child_entry(void)
++{
++    child_ran = 1;
++    syscall(SYS_exit, 0);
++    for (;;) {}
++}
++
++/* child returns from clone3 with rax=0 and rsp=stack+stack_size;
++ * [rsp] was pre-filled with child_entry, jump there (never returns). */
++__attribute__((naked, noinline)) static long raw_clone3(void *args, unsigned long size)
++{
++    __asm__ volatile(
++        "movl $435, %eax\n\t"
++        "syscall\n\t"
++        "testq %rax, %rax\n\t"
++        "jne 1f\n\t"
++        "jmp *(%rsp)\n\t"
++        "1:\tret\n\t");
++}
++
++int main(void)
++{
++    unsigned long fs = 0;
++    syscall(SYS_arch_prctl, 0x1003 /*ARCH_GET_FS*/, &fs, 0);
++
++    int stack_words = (int)(sizeof(child_stack) / 8);
++    *(uint64_t *)&child_stack[sizeof(child_stack) - 8] = (uint64_t)(uintptr_t)child_entry;
++
++    struct clone_args a;
++    for (unsigned i = 0; i < sizeof(a); i++) ((unsigned char *)&a)[i] = 0;
++    a.flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD |
++              CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
++    a.child_tid  = (uint64_t)(uintptr_t)&child_tid;
++    a.parent_tid = (uint64_t)(uintptr_t)&child_tid;
++    a.stack      = (uint64_t)(uintptr_t)child_stack;
++    a.stack_size = sizeof(child_stack) - 8;
++    a.tls        = fs;
++
++    long r = raw_clone3(&a, sizeof(a));
++    if (r < 0) {
++        printf("CLONE3_FAIL %ld\n", r);
++        return 2;
++    }
++    for (int i = 0; i < 2000 && !child_ran; i++) usleep(1000);
++    if (!child_ran) {
++        printf("CLONE3_TIMEOUT tid=%ld\n", r);
++        return 3;
++    }
++    printf("CLONE3_OK tid=%ld ctid=%d\n", r, child_tid);
++    (void)stack_words;
++    return 0;
++}
+diff -ruN w1/guest/futex_multi.c fin/guest/futex_multi.c
+--- w1/guest/futex_multi.c	1969-12-31 21:00:00.000000000 -0300
++++ fin/guest/futex_multi.c	2026-12-12 14:33:57.630243666 -0300
+@@ -0,0 +1,40 @@
++/* futex_multi.c -- raw futex parking with several waiters.
++ * 3 threads increment `arrived` then FUTEX_WAIT on `word`; main yields
++ * until they are in, sets word=1 and FUTEX_WAKE(3); threads then join.
++ */
++#define _GNU_SOURCE
++#include <linux/futex.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++#include <stdio.h>
++#include <pthread.h>
++
++static volatile int word;
++static volatile int arrived[3];
++
++static void *waiter(void *arg)
++{
++    long i = (long)arg;
++    __sync_fetch_and_add((int *)&arrived[i], 1);
++    int r = syscall(SYS_futex, &word, FUTEX_WAIT, 0, 0, 0, 0);
++    printf("FUTEX_WAITER %ld r=%d\n", i, r);
++    return 0;
++}
++
++int main(void)
++{
++    pthread_t t[3];
++    for (long i = 0; i < 3; i++) pthread_create(&t[i], 0, waiter, (void *)i);
++    for (int spin = 0; spin < 300; spin++) {
++        int all = 1;
++        for (int i = 0; i < 3; i++) if (!arrived[i]) all = 0;
++        if (all && spin > 60) break;
++        syscall(SYS_sched_yield);
++    }
++    __sync_lock_test_and_set(&word, 1);
++    int n = (int)syscall(SYS_futex, &word, FUTEX_WAKE, 3, 0, 0, 0);
++    printf("FUTEX_WOKE %d\n", n);
++    for (int i = 0; i < 3; i++) pthread_join(t[i], 0);
++    printf("FUTEX_MULTI_OK %d\n", n);
++    return n == 3 ? 0 : 4;
++}
+diff -ruN w1/guest/pthread_test.c fin/guest/pthread_test.c
+--- w1/guest/pthread_test.c	1969-12-31 21:00:00.000000000 -0300
++++ fin/guest/pthread_test.c	2026-12-12 14:17:35.523131766 -0300
+@@ -0,0 +1,55 @@
++/* pthread_test.c -- 4 threads increment a shared counter under a mutex,
++ * then join.  Criterion line: PTHREAD_OK 4 400000 (default 100000 iters
++ * per thread; an optional argv[1] overrides the iteration count for
++ * quicker bring-up runs).
++ * Build: gcc -O2 -pthread -o pthread_test pthread_test.c   (dynamic glibc)
++ */
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++#define NTHREADS 4
++#define NITER    100000
++
++static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++static volatile long counter;
++static long niter = NITER;
++
++static void *worker(void *arg)
++{
++    long id = (long)arg;
++    for (long i = 0; i < niter; i++) {
++        pthread_mutex_lock(&lock);
++        counter++;
++        pthread_mutex_unlock(&lock);
++    }
++    return (void *)(id * 10);
++}
++
++int main(int argc, char **argv)
++{
++    pthread_t th[NTHREADS];
++    int created = 0, badjoin = 0;
++
++    if (argc > 1) niter = atol(argv[1]);
++    for (long i = 0; i < NTHREADS; i++) {
++        int rc = pthread_create(&th[i], NULL, worker, (void *)(i + 1));
++        if (rc != 0) { printf("PTHREAD_CREATE_FAIL idx=%ld rc=%d\n", i, rc); return 2; }
++        created++;
++    }
++    for (int i = 0; i < NTHREADS; i++) {
++        void *rv = NULL;
++        int rc = pthread_join(th[i], &rv);
++        long expect = (long)(i + 1) * 10;
++        if (rc != 0 || (long)rv != expect) {
++            printf("PTHREAD_JOIN_BAD idx=%d rc=%d rv=%ld expect=%ld\n", i, rc, (long)rv, expect);
++            badjoin = 1;
++        }
++    }
++    printf("PTHREAD_OK %d %ld\n", created, counter);
++    if (counter != (long)NTHREADS * niter || badjoin) {
++        printf("PTHREAD_VERIFY_FAIL counter=%ld badjoin=%d\n", counter, badjoin);
++        return 3;
++    }
++    return 0;
++}
+diff -ruN w1/guest/seccomp_test.c fin/guest/seccomp_test.c
+--- w1/guest/seccomp_test.c	1969-12-31 21:00:00.000000000 -0300
++++ fin/guest/seccomp_test.c	2026-12-12 15:45:52.938406646 -0300
+@@ -0,0 +1,453 @@
++/* seccomp_test.c -- seccomp-BPF actions on the seL4 Linux personality.
++ *
++ * Every filter runs in a forked child so the parent test harness stays
++ * unfiltered; the parent prints the OK marker after reaping the child.
++ * Build: gcc -O2 -static -no-pie -pthread -o seccomp_test seccomp_test.c
++ */
++#define _GNU_SOURCE
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <errno.h>
++#include <signal.h>
++#include <stdint.h>
++#include <stddef.h>
++#include <sys/wait.h>
++#include <sys/prctl.h>
++#include <sys/syscall.h>
++#include <pthread.h>
++#include <linux/filter.h>
++#include <linux/seccomp.h>
++#include <linux/audit.h>
++
++static void say(const char *s) { (void)!write(1, s, strlen(s)); }
++/* glibc's getpid wrapper is an "infallible" syscall: it does not set errno,
++ * so go through syscall() (which does) to observe negative returns. */
++static long sc_getpid(void) { return syscall(SYS_getpid); }
++static long sc_getppid(void) { return syscall(SYS_getppid); }
++static void esay(const char *s) { (void)!write(2, s, strlen(s)); }
++
++/* install: PR_SET_NO_NEW_PRIVS then seccomp(SET_MODE_FILTER, 0, prog) */
++static int install(struct sock_filter *f, unsigned n)
++{
++    struct sock_fprog prog = { .len = (unsigned short)n, .filter = f };
++    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return -1;
++    return (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog);
++}
++
++/* ---- filters ---- */
++/* A: default ALLOW, getpid -> ERRNO(EPERM) */
++static struct sock_filter filt_getpid_errno[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getpid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* B: arch guard (wrong arch -> KILL_PROCESS), write(fd==1) -> ERRNO(EPERM) */
++static struct sock_filter filt_arch_arg[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_write, 0, 3),
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* C/ckill: getppid -> KILL_PROCESS (SIGSYS) */
++static struct sock_filter filt_getppid_kill[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* KT: getppid -> KILL_THREAD */
++static struct sock_filter filt_getppid_kthread[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_THREAD),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* D: getppid -> LOG (allowed, logged by the dispatcher) */
++static struct sock_filter filt_getppid_log[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_LOG),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* TR: getppid -> TRAP (SIGSYS; handler delivery unsupported -> fatal) */
++static struct sock_filter filt_getppid_trap[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* TR: getppid -> TRACE (no tracer -> ENOSYS) and UNK: unknown action */
++static struct sock_filter filt_getppid_trace[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++static struct sock_filter filt_getppid_unknown[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, 0x00010000),          /* unknown action */
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* second getpid filter: same action class, different data (stacking) */
++static struct sock_filter filt_getpid_errno2[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getpid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA)),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* LEN: A = sizeof(seccomp_data) must be 64 */
++static struct sock_filter filt_len[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_LEN, 0),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)sizeof(struct seccomp_data), 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++};
++/* ALU: for getpid(39) run the whole ALU chain, result must be 0; any other
++ * syscall is allowed.  Exercises LSH RSH ADD SUB MUL DIV MOD OR AND XOR NEG. */
++static struct sock_filter filt_alu[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_STMT(BPF_ALU | BPF_LSH | BPF_K, 1),
++    BPF_STMT(BPF_ALU | BPF_RSH | BPF_K, 1),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 39, 0, 10),   /* not getpid -> 14 ALLOW */
++    BPF_STMT(BPF_ALU | BPF_ADD | BPF_K, 1),
++    BPF_STMT(BPF_ALU | BPF_SUB | BPF_K, 1),
++    BPF_STMT(BPF_ALU | BPF_MUL | BPF_K, 2),
++    BPF_STMT(BPF_ALU | BPF_DIV | BPF_K, 2),
++    BPF_STMT(BPF_ALU | BPF_MOD | BPF_K, 40),
++    BPF_STMT(BPF_ALU | BPF_OR  | BPF_K, 0x100),
++    BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xff),
++    BPF_STMT(BPF_ALU | BPF_XOR | BPF_K, 0x27),
++    BPF_STMT(BPF_ALU | BPF_NEG, 0),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),     /* != 0 -> 15 KILL */
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++};
++/* JMP: for getpid exercise JGT/JGE/JSET (all must take jt); else ALLOW. */
++static struct sock_filter filt_jmp[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 39, 0, 5),    /* not getpid -> 7 ALLOW */
++    BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, 38, 0, 3),    /* 39 > 38 -> 3 else 6 KILL */
++    BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 39, 0, 2),    /* 39 >= 39 -> 4 else 6 KILL */
++    BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 1, 0, 1),    /* 39 & 1 -> 5 else 6 KILL */
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++#define NFILT(f) ((unsigned)(sizeof(f) / sizeof(f[0])))
++
++static int wait_ok(pid_t pid, int want_sig)
++{
++    int st = 0;
++    pid_t r;
++    if (pid < 0) { printf("bad fork %d\n", (int)pid); return 0; }
++    /* the personality's wait4 returns EINTR after its yield budget */
++    do { r = waitpid(pid, &st, 0); } while (r == -1 && errno == EINTR);
++    if (r != pid) { printf("wait failed pid=%d r=%d errno=%d\n", (int)pid, (int)r, errno); return 0; }
++    if (want_sig) return WIFSIGNALED(st) && WTERMSIG(st) == want_sig;
++    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
++}
++
++/* ---- SECCOMP_INVALID_OK: EACCES without NNP; EINVAL for malformed filters ---- */
++static void test_invalid(void)
++{
++    int ok = 1;
++    struct sock_filter badjump[] = {
++        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
++        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 200),   /* jf out of range */
++        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++    };
++    struct sock_fprog pg = { .len = 3, .filter = badjump };
++    errno = 0;
++    long r = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &pg);
++    if (!(r == -1 && errno == EACCES)) { printf("invalid/nonnp r=%ld errno=%d want EACCES\n", r, errno); ok = 0; }
++
++    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) { printf("NNP failed\n"); ok = 0; }
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &pg);
++    if (!(r == -1 && errno == EINVAL)) { printf("invalid/jump r=%ld errno=%d want EINVAL\n", r, errno); ok = 0; }
++
++    struct sock_filter noret[] = { BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0) };
++    struct sock_fprog pg2 = { .len = 1, .filter = noret };
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &pg2);
++    if (!(r == -1 && errno == EINVAL)) { printf("invalid/noret r=%ld errno=%d want EINVAL\n", r, errno); ok = 0; }
++
++    struct sock_filter badop[] = { BPF_STMT(0xff, 0), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW) };
++    struct sock_fprog pg3 = { .len = 2, .filter = badop };
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &pg3);
++    if (!(r == -1 && errno == EINVAL)) { printf("invalid/op r=%ld errno=%d want EINVAL\n", r, errno); ok = 0; }
++
++    uint32_t act = SECCOMP_RET_ERRNO;
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &act);
++    if (r != 0) { printf("action-avail errno=%d\n", errno); ok = 0; }
++    act = 0x12345000;
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &act);
++    if (!(r == -1 && errno == EOPNOTSUPP)) { printf("action-unknown r=%ld errno=%d want EOPNOTSUPP\n", r, errno); ok = 0; }
++
++    if (ok) say("SECCOMP_INVALID_OK\n");
++}
++
++/* ---- A ---- */
++static void child_a(void)
++{
++    if (install(filt_getpid_errno, NFILT(filt_getpid_errno)) < 0) _exit(2);
++    errno = 0;
++    long r = sc_getpid();
++    if (!(r == -1 && errno == EPERM)) { printf("A getpid r=%ld errno=%d\n", r, errno); _exit(3); }
++    errno = 0;
++    long pp = sc_getppid();                    /* other syscalls keep working */
++    if (pp <= 0) { printf("A getppid r=%ld errno=%d\n", pp, errno); _exit(4); }
++    { const char *m = "A: write works under ERRNO filter\n";
++      if (write(1, m, strlen(m)) != (ssize_t)strlen(m)) _exit(5); }
++    _exit(0);
++}
++static void test_a(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) child_a();
++    if (wait_ok(pid, 0)) say("SECCOMP_A_OK\n");
++}
++
++/* ---- B ---- */
++static void child_b(void)
++{
++    if (install(filt_arch_arg, NFILT(filt_arch_arg)) < 0) _exit(2);
++    errno = 0;
++    ssize_t w = write(1, "x", 1);                /* fd 1 valid, filter says EPERM */
++    if (!(w == -1 && errno == EPERM)) { printf("B write(1) w=%ld errno=%d\n", (long)w, errno); _exit(3); }
++    { const char *m = "B: write(1)->EPERM by filter, write(2) works\n";
++      if (write(2, m, strlen(m)) != (ssize_t)strlen(m)) _exit(4); }
++    _exit(0);
++}
++static void test_b(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) child_b();
++    if (wait_ok(pid, 0)) say("SECCOMP_B_OK\n");
++}
++
++/* ---- C: KILL_PROCESS ---- */
++static void test_kill(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_kill, NFILT(filt_getppid_kill)) < 0) _exit(2);
++        getppid();                              /* never returns */
++        _exit(5);
++    }
++    if (wait_ok(pid, SIGSYS)) say("SECCOMP_C_OK\n");
++}
++
++/* ---- KT: KILL_THREAD (single thread -> process dies) ---- */
++static void test_kill_thread(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_kthread, NFILT(filt_getppid_kthread)) < 0) _exit(2);
++        getppid();
++        _exit(5);
++    }
++    if (wait_ok(pid, SIGSYS)) say("SECCOMP_KT_OK\n");
++}
++
++/* ---- TRAP ---- */
++static void test_trap(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_trap, NFILT(filt_getppid_trap)) < 0) _exit(2);
++        getppid();
++        _exit(5);
++    }
++    if (wait_ok(pid, SIGSYS)) say("SECCOMP_TRAP_OK\n");
++}
++
++/* ---- LOG ---- */
++static void test_log(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_log, NFILT(filt_getppid_log)) < 0) _exit(2);
++        if (sc_getppid() <= 0) _exit(3);         /* allowed */
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_LOG_OK\n");
++}
++
++/* ---- TRACE without tracer -> ENOSYS ---- */
++static void test_trace(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_trace, NFILT(filt_getppid_trace)) < 0) _exit(2);
++        errno = 0;
++        if (!(sc_getppid() == -1 && errno == ENOSYS)) _exit(3);
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_TRACE_OK\n");
++}
++
++/* ---- unknown action -> KILL_PROCESS ---- */
++static void test_unknown(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_unknown, NFILT(filt_getppid_unknown)) < 0) _exit(2);
++        sc_getppid();
++        _exit(5);
++    }
++    if (wait_ok(pid, SIGSYS)) say("SECCOMP_UNK_OK\n");
++}
++
++/* ---- stacking: newest filter wins for equal action precedence ---- */
++static void test_stack(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getpid_errno, NFILT(filt_getpid_errno)) < 0) _exit(2);
++        if (install(filt_getpid_errno2, NFILT(filt_getpid_errno2)) < 0) _exit(3);
++        errno = 0;
++        if (!(sc_getpid() == -1 && errno == EACCES)) _exit(4);
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_STACK_OK\n");
++}
++
++/* ---- LEN / ALU / JMP interpreter coverage ---- */
++static void test_len(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_len, NFILT(filt_len)) < 0) _exit(2);
++        if (sc_getpid() <= 0) _exit(3);
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_LEN_OK\n");
++}
++static void test_alu(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_alu, NFILT(filt_alu)) < 0) _exit(2);
++        if (sc_getpid() <= 0) _exit(3);           /* runs the ALU chain */
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_ALU_OK\n");
++}
++static void test_jmp(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_jmp, NFILT(filt_jmp)) < 0) _exit(2);
++        if (sc_getpid() <= 0) _exit(3);           /* runs JGT/JGE/JSET */
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_JMP_OK\n");
++}
++
++/* ---- PRCTL: PR_SET_SECCOMP(FILTER) route + fork inheritance ---- */
++static void test_prctl(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        struct sock_fprog prog = { .len = (unsigned short)NFILT(filt_getpid_errno), .filter = filt_getpid_errno };
++        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(2);
++        if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0) _exit(3);
++        errno = 0;
++        if (!(sc_getpid() == -1 && errno == EPERM)) _exit(4);
++        pid_t g = fork();                        /* child inherits the stack */
++        if (g == 0) {
++            errno = 0;
++            _exit((sc_getpid() == -1 && errno == EPERM) ? 0 : 5);
++        }
++        int gs = 0, gr;
++        do { gr = waitpid(g, &gs, 0); } while (gr == -1 && errno == EINTR);
++        if (gr != g) _exit(6);
++        _exit(WIFEXITED(gs) ? WEXITSTATUS(gs) : 7);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_PRCTL_OK\n");
++}
++
++/* ---- T: a filter installed in one thread does not affect another ---- */
++static volatile int thr_seen;
++static void *thr_worker(void *arg)
++{
++    (void)arg;
++    if (install(filt_getpid_errno, NFILT(filt_getpid_errno)) < 0) { thr_seen = -1; return NULL; }
++    errno = 0;
++    long r = sc_getpid();
++    thr_seen = (r == -1 && errno == EPERM) ? 1 : (-(int)errno);
++    return NULL;
++}
++static void test_thread_isolate(void)
++{
++    pthread_t th;
++    thr_seen = 0;
++    if (pthread_create(&th, NULL, thr_worker, NULL) != 0) { esay("T create failed\n"); return; }
++    pthread_join(th, NULL);
++    errno = 0;
++    long m = sc_getpid();                       /* main thread: unaffected */
++    if (thr_seen == 1 && m > 0) say("SECCOMP_T_OK\n");
++    else printf("T worker=%d main=%ld errno=%d\n", thr_seen, m, errno);
++}
++
++/* ---- T2: CLONE_THREAD inherits the caller's filter stack ---- */
++static volatile int thr_inh;
++static void *thr_inh_worker(void *arg)
++{
++    (void)arg;
++    errno = 0;
++    long r = sc_getpid();
++    thr_inh = (r == -1 && errno == EPERM) ? 1 : (-(int)errno);
++    return NULL;
++}
++static void test_thread_inherit(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getpid_errno, NFILT(filt_getpid_errno)) < 0) _exit(2);
++        pthread_t th;
++        thr_inh = 0;
++        if (pthread_create(&th, NULL, thr_inh_worker, NULL) != 0) _exit(3);
++        pthread_join(th, NULL);
++        _exit(thr_inh == 1 ? 0 : 4);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_T2_OK\n");
++}
++
++int main(int argc, char **argv)
++{
++    setvbuf(stdout, NULL, _IONBF, 0);
++    if (argc > 1 && strcmp(argv[1], "ckill") == 0) {
++        say("CKILL_START\n");
++        if (install(filt_getppid_kill, NFILT(filt_getppid_kill)) < 0) _exit(2);
++        getppid();                              /* process dies -> shell sees 159 */
++        _exit(0);
++    }
++    say("SECCOMP_TEST_START\n");
++    test_invalid();
++    test_a();
++    test_b();
++    test_kill();
++    test_kill_thread();
++    test_trap();
++    test_log();
++    test_trace();
++    test_unknown();
++    test_stack();
++    test_len();
++    test_alu();
++    test_jmp();
++    test_prctl();
++    test_thread_isolate();
++    test_thread_inherit();
++    say("SECCOMP_ALL_DONE\n");
++    return 0;
++}
+diff -ruN w1/prepare_rootfs.sh fin/prepare_rootfs.sh
+--- w1/prepare_rootfs.sh	2026-12-12 12:26:19.374904449 -0300
++++ fin/prepare_rootfs.sh	2026-12-12 18:05:54.924089424 -0300
+@@ -12,6 +12,13 @@
+ gcc -O2 -o "$DEST/bin/hello_dyn"   "$HERE/guest/hello_dyn.c"
+ gcc -O2 -o "$DEST/bin/uname_dyn"   "$HERE/guest/uname_dyn.c"
+ gcc -O2 -no-pie -o "$DEST/bin/hello_nopie" "$HERE/guest/hello_nopie.c"
++# thread tests: dynamic (through F4/ld.so) + static raw clone3 + static pthread
++gcc -O2 -pthread -o "$DEST/bin/pthread_test" "$HERE/guest/pthread_test.c"
++gcc -O2 -static -no-pie -o "$DEST/bin/pthread_test_static" "$HERE/guest/pthread_test.c"
++gcc -O2 -static -no-pie -o "$DEST/bin/clone3_direct" "$HERE/guest/clone3_direct.c"
++gcc -O2 -pthread -o "$DEST/bin/futex_multi" "$HERE/guest/futex_multi.c"
++# seccomp-BPF action test (static: raw syscalls + pthread + fork/wait)
++gcc -O2 -static -no-pie -pthread -o "$DEST/bin/seccomp_test" "$HERE/guest/seccomp_test.c"
+ mkdir -p "$DEST/lib/x86_64-linux-gnu" "$DEST/lib64" "$DEST/usr/lib/x86_64-linux-gnu"
+ cp -L /lib/x86_64-linux-gnu/libc.so.6 "$DEST/lib/x86_64-linux-gnu/libc.so.6"
+ cp -L /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 "$DEST/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+diff -ruN w1/src/dynamic_loader.c fin/src/dynamic_loader.c
+--- w1/src/dynamic_loader.c	2026-12-12 12:06:50.343508247 -0300
++++ fin/src/dynamic_loader.c	2026-12-12 13:51:44.789437641 -0300
+@@ -633,9 +633,17 @@
+         if(try_read(ld,maino->interp,&io)==0){ int iidx=ld->nobjs; ld->nobjs++; ld->interp_idx=iidx; parse_load_obj(ld,io,0,1); }
+         else LOG("[dynld] WARN PT_INTERP not readable in SELF_RELOC mode (continuing without it)");
+     }
+-    /* DT_NEEDED closure: main first, then interp */
+-    rc=load_needed_recursive(ld,0); if(rc!=DYNL_OK) goto out;
+-    if(ld->interp_idx>=0){ rc=load_needed_recursive(ld,ld->interp_idx); if(rc!=DYNL_OK) goto out; }
++    /* DT_NEEDED closure: main first, then interp.
++       LD_SO mode: preload ONLY main + interpreter. ld.so maps every
++       dependency itself at runtime, exactly like on Linux; preloading the
++       closure too would double-map each library (F4 copy + ld.so copy)
++       and exhaust frames/caps. SELF_RELOC still needs the closure. */
++    if(opts->mode==DYNL_MODE_SELF_RELOC){
++        rc=load_needed_recursive(ld,0); if(rc!=DYNL_OK) goto out;
++        if(ld->interp_idx>=0){ rc=load_needed_recursive(ld,ld->interp_idx); if(rc!=DYNL_OK) goto out; }
++    } else {
++        LOG("[dynld] LD_SO: preload main+interp only; ld.so resolves DT_NEEDED at runtime");
++    }
+     /* relocations */
+     if(opts->mode==DYNL_MODE_SELF_RELOC){
+         rc=setup_tls(ld); if(rc!=DYNL_OK&&rc!=DYNL_ERR_TLS) goto out;
+diff -ruN w1/src/ff_fs.h fin/src/ff_fs.h
+--- w1/src/ff_fs.h	1969-12-31 21:00:00.000000000 -0300
++++ fin/src/ff_fs.h	2026-12-12 14:57:53.549629096 -0300
+@@ -0,0 +1,63 @@
++/* ff_fs.h -- FF-FS on-disk format + root-task API.
++ *
++ * FF-FS is a deliberately simple, read-only, indexed file image served
++ * from a virtio-blk PCI disk by the seL4 root task (userspace driver).
++ * There are NO embedded C arrays for payload files: the root task reads
++ * the index at boot and services open/read/lseek/stat from the disk.
++ *
++ * Layout (little endian, all offsets absolute in the raw image):
++ *
++ *   0x000  struct ff_fs_header (512 bytes)
++ *   0x200  struct ff_fs_entry[count] (512 bytes each)
++ *   data_offset (4096-aligned) file payloads, each 4096-aligned
++ *
++ * The builder (build_firefox_img.py) and the root task must agree on the
++ * sizes below; static asserts in root_main.c enforce the C side.
++ */
++#pragma once
++#include <stdint.h>
++
++#define FF_FS_MAGIC          "FFFSIMG1"
++#define FF_FS_MAGIC_LEN      8
++#define FF_FS_VERSION        1u
++#define FF_FS_ENTRY_SIZE     512u
++#define FF_FS_HEADER_SIZE    512u
++#define FF_FS_PATH_MAX       384u   /* on-disk path field (with NUL) */
++#define FF_FS_NAME_MAX       160u   /* root-task lookup limit (matches core) */
++#define FF_FS_MAX_ENTRIES    512    /* root-task index capacity */
++#define FF_FS_DATA_ALIGN     4096u
++
++struct ff_fs_header {
++    char     magic[FF_FS_MAGIC_LEN]; /* "FFFSIMG1" */
++    uint32_t version;                /* FF_FS_VERSION */
++    uint32_t entry_size;             /* FF_FS_ENTRY_SIZE */
++    uint32_t count;                  /* number of index entries */
++    uint32_t flags;                  /* bit0: payloads 4096-aligned */
++    uint64_t index_offset;           /* 512 */
++    uint64_t data_offset;            /* first payload offset */
++    uint64_t image_size;             /* total raw image bytes */
++    uint8_t  reserved[FF_FS_HEADER_SIZE - 0x30];
++} __attribute__((packed));
++
++struct ff_fs_entry {
++    char     path[FF_FS_PATH_MAX];   /* absolute, leading '/', NUL padded */
++    uint64_t offset;                 /* absolute offset in image */
++    uint64_t size;                   /* file size in bytes */
++    uint32_t mode;                   /* permission bits (0777) */
++    uint32_t type;                   /* FF_FS_TYPE_FILE only, for now */
++    uint32_t reserved0;
++    uint8_t  sha256[32];             /* sha256 of file payload (manifest) */
++    uint8_t  reserved1[FF_FS_ENTRY_SIZE - 0x19c - 32];
++} __attribute__((packed));
++
++#define FF_FS_TYPE_FILE 1u
++
++_Static_assert(sizeof(struct ff_fs_header) == FF_FS_HEADER_SIZE, "ff header size");
++_Static_assert(sizeof(struct ff_fs_entry) == FF_FS_ENTRY_SIZE, "ff entry size");
++
++/* ---- implemented by root_main.c, called from the syscall core ---- */
++int  ff_fs_count(void);
++int  ff_fs_entry(int i, const char **path_out, uint64_t *size_out,
++                 uint32_t *mode_out);
++int  ff_fs_pread(uint32_t id, uint64_t off, void *buf, uint32_t len);
++int  ff_fs_ready(void);
+diff -ruN w1/src/gen_ramfs.py fin/src/gen_ramfs.py
+--- w1/src/gen_ramfs.py	2026-12-12 12:17:11.688664277 -0300
++++ fin/src/gen_ramfs.py	2026-12-12 18:06:01.500451877 -0300
+@@ -76,6 +76,9 @@
+     ("bin/uname", "bin/uname", 0o755),
+     ("bin/busybox", "bin/busybox", 0o755),
+     ("bin/minish", "bin/minish", 0o755),
++    ("bin/fsmap", "bin/fsmap", 0o755),
++    ("bin/t1", "bin/t1", 0o755),
++    ("bin/t2", "bin/t2", 0o755),
+     ("etc/os-release", "etc/os-release", 0o644),
+     ("etc/hostname", "etc/hostname", 0o644),
+     ("README.txt", "README.txt", 0o644),
+@@ -89,15 +92,35 @@
+     ("bin/hello_dyn", "bin/hello_dyn", 0o755),
+     ("bin/uname_dyn", "bin/uname_dyn", 0o755),
+     ("bin/hello_nopie", "bin/hello_nopie", 0o755),
++    # thread bring-up tests (optional): pthread via F4/ld.so and a static
++    # raw clone3(CLONE_THREAD) test that isolates the syscall path.
++    ("bin/pthread_test", "bin/pthread_test", 0o755),
++    ("bin/pthread_test_static", "bin/pthread_test_static", 0o755),
++    ("bin/clone3_direct", "bin/clone3_direct", 0o755),
++    ("bin/futex_multi", "bin/futex_multi", 0o755),
++    # seccomp-BPF tests (optional): ERRNO/KILL/LOG/TRAP actions + threads
++    ("bin/seccomp_test", "bin/seccomp_test", 0o755),
+     ("lib/x86_64-linux-gnu/libc.so.6", "lib/x86_64-linux-gnu/libc.so.6", 0o755),
+     ("lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", 0o755),
+     ("lib64/ld-linux-x86-64.so.2", "lib64/ld-linux-x86-64.so.2", 0o755),
++    # FIREFOX-PROBE Attempt A (sandbox copy only): firefox-bin direct
++    # ldd closure only (libdl/libstdc++/libm/libgcc_s/libpthread + libc/ld)
++    # plus its tiny dependentlibs.list manifest. No libxul/moz/gtk libs.
++    ("usr/lib/firefox/firefox-bin", "usr/lib/firefox/firefox-bin", 0o755),
++    ("usr/lib/firefox/firefox", "usr/lib/firefox/firefox", 0o755),
++    ("usr/lib/firefox/dependentlibs.list", "usr/lib/firefox/dependentlibs.list", 0o644),
++    ("lib/x86_64-linux-gnu/libdl.so.2", "lib/x86_64-linux-gnu/libdl.so.2", 0o755),
++    ("lib/x86_64-linux-gnu/libstdc++.so.6", "lib/x86_64-linux-gnu/libstdc++.so.6", 0o755),
++    ("lib/x86_64-linux-gnu/libm.so.6", "lib/x86_64-linux-gnu/libm.so.6", 0o755),
++    ("lib/x86_64-linux-gnu/libgcc_s.so.1", "lib/x86_64-linux-gnu/libgcc_s.so.1", 0o755),
++    ("lib/x86_64-linux-gnu/libpthread.so.0", "lib/x86_64-linux-gnu/libpthread.so.0", 0o755),
+ ]
+ SYNTH = {
+     "etc/passwd": b"root:x:0:0:root:/root:/bin/sh\n",
+     "etc/group": b"root:x:0:\n",
+ }
+ DIRS = ["", "bin", "sbin", "usr", "usr/bin", "usr/lib", "usr/lib/x86_64-linux-gnu",
++        "usr/lib/firefox",
+         "lib", "lib/x86_64-linux-gnu", "lib64",
+         "etc", "proc", "sys", "dev", "tmp", "root", "mnt"]
+ # symlink farm: every symlink under rootfs/bin (target busybox) + sh
+@@ -161,7 +184,7 @@
+     f.write("\n".join(datas))
+     f.write("\nstatic const struct ramnode ramfs_nodes[] = {\n")
+     for (path, typ, dn, ln, tgt, maj, minor, mode, ino_) in nodes:
+-        f.write(' { "%s", %s, %s, %u, "%s", %d, %d, 0%o, %sULL },\n' % (
++        f.write(' { "%s", %s, %s, %u, "%s", %d, %d, 0%o, %sULL, 0 },\n' % (
+             esc(path), "NODE_" + typ, dn if dn else "0", ln, esc(tgt), maj, minor, mode, ino_))
+     f.write("};\nstatic const unsigned ramfs_nodes_count = %d;\n" % len(nodes))
+ print(f"wrote {OUT}: {len(nodes)} nodes, rootfs={ROOTFS}")
+diff -ruN w1/src/root_main.c fin/src/root_main.c
+--- w1/src/root_main.c	2026-12-12 12:09:17.404528283 -0300
++++ fin/src/root_main.c	2026-12-12 19:39:59.147177953 -0300
+@@ -25,6 +25,7 @@
+ #include <stddef.h>
+ #include "syscall_core.h"
+ #include "dynld_adapter.h" /* F4 dynamic loader (LD_SO) over F2 primitives */
++#include "ff_fs.h"
+ 
+ /* ---------- freestanding string/mem helpers (gcc may emit these) ---------- */
+ void *memcpy(void *d, const void *s, uint64_t n) { unsigned char *dd = d; const unsigned char *ss = s; for (uint64_t i = 0; i < n; i++) dd[i] = ss[i]; return d; }
+@@ -153,7 +154,7 @@
+ 
+ void plat_log(const char *fmt, ...);
+ /* ---------- untyped allocator ---------- */
+-struct utstate { word cap; uint64_t offset; uint32_t size_bits; int is_device; };
++struct utstate { word cap; uint64_t offset; uint32_t size_bits; int is_device; uint8_t exhausted; };
+ static struct utstate uts[230];
+ static int nuts;
+ /* Retype semantics (kernel src/object/untyped.c):
+@@ -166,29 +167,37 @@
+ static int alloc_object(word type, word size_bits, word *slot_out)
+ {
+     uint64_t need = 1ULL << size_bits;
+-    for (int i = 0; i < nuts; i++) {
+-        if (uts[i].is_device) continue;
+-        uint64_t total = 1ULL << uts[i].size_bits;
+-        uint64_t off = (uts[i].offset + need - 1) & ~(need - 1);
+-        if (off + need > total) continue;
+-        word slot = slot_alloc();
+-        if (!slot) return -100;
+-        word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
+-        word rootc = ROOT_CNODE_CAP;
+-        int e = invoke(uts[i].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
+-        if (e == 0) { uts[i].offset = off + need; *slot_out = slot; return 0; }
+-        if (e == 10 /*seL4_NotEnoughMemory*/ && uts[i].offset != 0) {
+-            /* kernel may have reset watermark (no children): resync and retry once */
+-            uts[i].offset = 0;
+-            e = invoke(uts[i].cap, 1, mrs, 6, &rootc, 1, 0);
+-            if (e == 0) { uts[i].offset = need; *slot_out = slot; return 0; }
++    for (int pass = 0; pass < 2; pass++) {
++        for (int i = 0; i < nuts; i++) {
++            if (uts[i].is_device || uts[i].exhausted) continue;
++            uint64_t total = 1ULL << uts[i].size_bits;
++            uint64_t off = (uts[i].offset + need - 1) & ~(need - 1);
++            if (off + need > total) { uts[i].exhausted = 1; continue; }
++            word slot = slot_alloc();
++            if (!slot) { plat_log("[disp] alloc_object NO-SLOT type=%lu sizebits=%lu cursor=%lu free_n=%d\n", type, size_bits, slot_cursor, slot_free_n); return -100; }
++            word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
++            word rootc = ROOT_CNODE_CAP;
++            int e = invoke(uts[i].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
++            if (e == 0) { uts[i].offset = off + need; *slot_out = slot; return 0; }
++            if (e == 10 /*seL4_NotEnoughMemory*/ && uts[i].offset != 0) {
++                /* kernel may have reset watermark (no children): resync and retry once */
++                uts[i].offset = 0;
++                e = invoke(uts[i].cap, 1, mrs, 6, &rootc, 1, 0);
++                if (e == 0) { uts[i].offset = need; *slot_out = slot; return 0; }
++            }
++            slot_free(slot);
++            uts[i].exhausted = 1;   /* full (children alive): don't retry every alloc */
+         }
+-        slot_free(slot);
++        /* second chance: children of an exhausted untyped may have been freed */
++        int any = 0;
++        for (int i = 0; i < nuts; i++) if (uts[i].exhausted) { uts[i].exhausted = 0; any = 1; }
++        if (!any) break;
+     }
+     plat_log("[disp] alloc_object FAILED type=%lu sizebits=%lu slots_used_cursor=%lu free_n=%d\n", type, size_bits, slot_cursor, slot_free_n);
+     return -101;
+ }
+ 
++static int alloc_object_evict(struct proc *p, word type, word size_bits, word *slot);
+ /* ---------- serial (COM1 via IOPort caps) ---------- */
+ static word ioport_cap;
+ static int ioport_ready;
+@@ -279,8 +288,35 @@
+ uint64_t plat_tick_ms = 0; /* monotonic ms counter, advanced by core time syscalls */
+ 
+ static struct proc procs[MAX_PROC];
++struct thread threads[MAX_THREADS]; /* one seL4 TCB per Linux thread */
++static int next_tid = 100; /* thread tids start above the pid range */
+ static struct proc root_vspace_holder; /* pseudo-proc for root vspace tables */
+ 
++struct thread *plat_thread_by_tid(int tid)
++{
++    for (int i = 0; i < MAX_THREADS; i++)
++        if (threads[i].used && threads[i].tid == tid && threads[i].state != PR_DEAD)
++            return &threads[i];
++    return 0;
++}
++static struct thread *alloc_thread_slot(void)
++{
++    for (int i = 0; i < MAX_THREADS; i++) {
++        if (!threads[i].used) {
++            memset(&threads[i], 0, sizeof(threads[i]));
++            threads[i].used = 1; threads[i].state = PR_RUNNABLE;
++            return &threads[i];
++        }
++    }
++    return 0;
++}
++static void free_thread_slot(struct thread *t)
++{
++    if (!t) return;
++    seccomp_thread_free(t);
++    t->used = 0; t->state = PR_FREE; t->tcb_cap = 0; t->proc = 0;
++}
++
+ static int ensure_tables(struct proc *p, uint64_t va)
+ {
+     /* All Map invocations take the PML4 cap as transfer cap (kernel
+@@ -301,7 +337,7 @@
+     }
+     word out[4];
+     if (!pdpt_cap) {
+-        word slot; int e = alloc_object(5 /*PDPT*/, 12, &slot); if (e) return e;
++        word slot; int e = alloc_object_evict(p, 5 /*PDPT*/, 12, &slot); if (e) return e;
+         word caps[1] = { p->pml4_cap }; word mrs[2] = { pml4_idx << 39, 0 };
+         e = invoke(slot, 33 /*PDPT_Map*/, mrs, 2, caps, 1, out); if (e) { plat_log("[disp] PDPT_Map err=%d pdpt=%lu pml4=%lu va=%lx\n", e, slot, p->pml4_cap, va); return -200 - e; }
+         if (p->nptcache >= MAX_PTCACHE) return -300;
+@@ -310,7 +346,7 @@
+     }
+     if (!pd_cap) {
+         uint64_t vaddr = (pml4_idx << 39) | (pdpt_idx << 30);
+-        word slot; int e = alloc_object(11 /*PD*/, 12, &slot); if (e) return e;
++        word slot; int e = alloc_object_evict(p, 11 /*PD*/, 12, &slot); if (e) return e;
+         word caps[1] = { p->pml4_cap }; word mrs[2] = { vaddr, 0 };
+         e = invoke(slot, 35 /*PD_Map*/, mrs, 2, caps, 1, out); if (e) { plat_log("[disp] PD_Map err=%d pd=%lu pdpt=%lu vaddr=%lx va=%lx\n", e, slot, pdpt_cap, vaddr, va); return -400 - e; }
+         if (p->nptcache >= MAX_PTCACHE) return -300;
+@@ -319,7 +355,7 @@
+     }
+     if (!pt_cap) {
+         uint64_t vaddr = (pml4_idx << 39) | (pdpt_idx << 30) | (pd_idx << 21);
+-        word slot; int e = alloc_object(10 /*PT*/, 12, &slot); if (e) return e;
++        word slot; int e = alloc_object_evict(p, 10 /*PT*/, 12, &slot); if (e) return e;
+         word caps[1] = { p->pml4_cap }; word mrs[2] = { vaddr, 0 };
+         e = invoke(slot, 37 /*PT_Map*/, mrs, 2, caps, 1, out); if (e) { plat_log("[disp] PT_Map err=%d pt=%lu pd=%lu vaddr=%lx va=%lx\n", e, slot, pd_cap, vaddr, va); return -500 - e; }
+         if (p->nptcache >= MAX_PTCACHE) return -300;
+@@ -330,7 +366,11 @@
+ }
+ static struct pageent *find_page(struct proc *p, uint64_t va_page)
+ {
+-    for (int i = 0; i < p->npages; i++) if (p->pages[i].va == va_page) return &p->pages[i];
++    for (int i = 0; i < p->npages; i++) {
++        struct pageent *e = &p->pages[i];
++        if (e->va == va_page) return e;
++        if (e->span > 1 && va_page >= e->va && va_page < e->va + (uint64_t)e->span * 4096) return e;
++    }
+     return 0;
+ }
+ static int add_page(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t kind)
+@@ -339,7 +379,7 @@
+     if (e) { e->frame_cap = frame_cap; e->kind = kind; return 0; }
+     if (p->npages >= MAX_PAGES) return -1;
+     e = &p->pages[p->npages++];
+-    e->va = va_page; e->frame_cap = frame_cap; e->kind = kind; e->mapped = 0;
++    e->va = va_page; e->frame_cap = frame_cap; e->kind = kind; e->mapped = 0; e->span = 1;
+     return 0;
+ }
+ static int page_map_guest(struct proc *p, uint64_t va_page, uint32_t frame_cap)
+@@ -438,7 +478,7 @@
+         if (!e->mapped) return page_map_guest(p, va_page, e->frame_cap);
+         return 0;
+     }
+-    word slot; int er = alloc_object(8 /*Page*/, 12, &slot); if (er) return er;
++    word slot; int er = alloc_object_evict(p, 8 /*Page*/, 12, &slot); if (er) return er;
+     /* zero it via window */
+     int _was; er = win_begin(p, va_page, slot, &_was); if (er) { delete_cap(slot); return er; }
+     memset((void *)(uintptr_t)WINDOW_VA, 0, 4096);
+@@ -465,36 +505,59 @@
+         if (p->pages[i].kind == PG_IPC) continue;
+         vm_unmap_page(p, p->pages[i].va);
+     }
++    p->nfilemaps = 0; /* exec: new image, ranges from the old one are gone */
+ }
+-int gmem_read(struct proc *p, uint64_t addr, void *buf, uint64_t len)
++static int large_win_map(word cap);      /* defined with the filemap block below */
++static void large_win_unmap(word cap);
++static int gmem_access(struct proc *p, uint64_t addr, void *buf, uint64_t len, int write)
+ {
+-    unsigned char *dst = buf; uint64_t done = 0;
++    unsigned char *b = buf; uint64_t done = 0;
+     while (done < len) {
+         uint64_t va = addr + done;
+         struct pageent *e = find_page(p, va & PAGE_MASK);
+-        if (!e) return done ? (int)done : -1;
+-        uint64_t off = va & 4095; uint64_t chunk = 4096 - off; if (chunk > len - done) chunk = len - done;
+-        int _was; int er = win_begin(p, va & PAGE_MASK, e->frame_cap, &_was); if (er) return er;
+-        memcpy(dst + done, (void *)(uintptr_t)(WINDOW_VA + off), chunk);
+-        win_end(p, va & PAGE_MASK, e->frame_cap, _was);
++        if (!e) {
++            /* demand-map a hole that lies in a valid guest region (lazy
++               anon mmap, stack growth): same policy as a guest VMFault. */
++            if (vm_demand_page(p, va & PAGE_MASK) == 0) e = find_page(p, va & PAGE_MASK);
++            if (!e) return done ? (int)done : -1;
++        }
++        uint64_t off = va - e->va;
++        uint64_t chunk = (uint64_t)(e->span ? e->span : 1) * 4096 - off;
++        if (chunk > len - done) chunk = len - done;
++        if (e->span == 0 || off + chunk > (uint64_t)(e->span ? e->span : 1) * 4096) {
++            plat_log("[disp] gmem GUARD pid=%d va=%lx e=%lx span=%u kind=%u mapped=%u cap=%u off=%lx chunk=%lx len=%lx done=%lx\n",
++                     p->pid, va, e->va, e->span, e->kind, e->mapped, e->frame_cap, off, chunk, len, done);
++            if (e->span <= 1) {
++                if (off >= 4096) return -1;
++                uint64_t lim = 4096 - off; if (chunk > lim) chunk = lim;
++            } else {
++                uint64_t lim = (uint64_t)e->span * 4096 - off; if (chunk > lim) chunk = lim;
++            }
++        }
++        if (e->span > 1) {
++            int er = large_win_map(e->frame_cap);
++            if (er) return er;
++            if (write) memcpy((void *)(uintptr_t)(LARGE_WINDOW_VA + off), b + done, chunk);
++            else memcpy(b + done, (void *)(uintptr_t)(LARGE_WINDOW_VA + off), chunk);
++            large_win_unmap(e->frame_cap);
++        } else {
++            int _was; int er = win_begin(p, va & PAGE_MASK, e->frame_cap, &_was);
++            if (er) return er;
++            if (write) memcpy((void *)(uintptr_t)(WINDOW_VA + off), b + done, chunk);
++            else memcpy(b + done, (void *)(uintptr_t)(WINDOW_VA + off), chunk);
++            win_end(p, va & PAGE_MASK, e->frame_cap, _was);
++        }
+         done += chunk;
+     }
+     return (int)done;
+ }
++int gmem_read(struct proc *p, uint64_t addr, void *buf, uint64_t len)
++{
++    return gmem_access(p, addr, buf, len, 0);
++}
+ int gmem_write(struct proc *p, uint64_t addr, const void *buf, uint64_t len)
+ {
+-    const unsigned char *src = buf; uint64_t done = 0;
+-    while (done < len) {
+-        uint64_t va = addr + done;
+-        struct pageent *e = find_page(p, va & PAGE_MASK);
+-        if (!e) return done ? (int)done : -1;
+-        uint64_t off = va & 4095; uint64_t chunk = 4096 - off; if (chunk > len - done) chunk = len - done;
+-        int _was; int er = win_begin(p, va & PAGE_MASK, e->frame_cap, &_was); if (er) return er;
+-        memcpy((void *)(uintptr_t)(WINDOW_VA + off), src + done, chunk);
+-        win_end(p, va & PAGE_MASK, e->frame_cap, _was);
+-        done += chunk;
+-    }
+-    return (int)done;
++    return gmem_access(p, addr, (void *)buf, len, 1);
+ }
+ uint64_t gmem_read_str(struct proc *p, uint64_t addr, char *buf, uint64_t maxlen)
+ {
+@@ -546,6 +609,19 @@
+     word out[4];
+     return invoke(tcb_cap, 3 /*TCBWriteRegisters*/, mrs, n, 0, 0, out);
+ }
++/* Mint the shared fault endpoint into the child cnode at slot `slot` with
++ * badge `badge` (tid).  The child cnode has guardSize 0/radix 10 at mint
++ * time, so the destination CPtr is simply the slot index (resolveAddressBits
++ * is MSB-first: offset = cptr >> (depth-levelBits) & mask(radix) = cptr for
++ * depth == radix).  TCBConfigure later installs cspace_root_data=10, i.e. a
++ * 10-bit guard on the thread's cspace root cap: the fault_ep CPtr must then
++ * be (slot << 44) to resolve back to the same slot. */
++static int mint_fault_ep(struct proc *p, uint32_t slot, int badge)
++{
++    word caps[1] = { ROOT_CNODE_CAP }; word out[4];
++    word mrs[6] = { (word)slot, 10, fault_ep_cap_obj, 64, 15, (word)badge };
++    return invoke(p->cnode_cap, 21 /*CNodeMint*/, mrs, 6, caps, 1, out);
++}
+ static int eng_create_objects(struct proc *p)
+ {
+     word slot; int e;
+@@ -567,24 +643,9 @@
+        the kernel stores the fault_ep cptr verbatim and resolves it in the
+        faulting thread's CSpace when delivering a fault (verified by the
+        cap-fault at the root slot when we passed the root slot instead). */
+-    {
+-        word caps[1] = { ROOT_CNODE_CAP }; word out[4];
+-        struct { word idx, depth; } variants[8] = {
+-            { 1ULL << 54, 10 }, { 1, 10 },
+-            { 1, 64 }, { 1, CHILD_CNODE_BITS },
+-            { 1ULL << (64 - CHILD_CNODE_BITS), CHILD_CNODE_BITS },
+-            { 1, 32 },
+-            { 0, CHILD_CNODE_BITS }, { 0, 64 },
+-        };
+-        e = 6;
+-        for (int vi = 0; vi < 8 && e; vi++) {
+-            word mrs[6] = { variants[vi].idx, variants[vi].depth, fault_ep_cap_obj, 64, 15, (word)p->pid };
+-            e = invoke(p->cnode_cap, 21 /*CNodeMint*/, mrs, 6, caps, 1, out);
+-            LOG("[disp] mint ep childtry v=%d idx=%lx d=%lu err=%d\n", vi, variants[vi].idx, variants[vi].depth, e);
+-        }
+-        if (e) { LOG("[disp] mint fault ep into child err=%d pid=%d\n", e, p->pid); return e; }
+-        p->fault_ep_cap = 1; /* slot in child cspace */
+-    }
++    e = mint_fault_ep(p, 0, p->pid);
++    if (e) { LOG("[disp] mint fault ep into child err=%d pid=%d\n", e, p->pid); return e; }
++    p->fault_ep_cap = 0; /* slot in child cspace */
+     /* TCB */
+     e = alloc_object(1 /*TCB*/, 11, &slot); if (e) { LOG("[disp] alloc tcb err %d\n", e); return e; }
+     p->tcb_cap = slot;
+@@ -602,12 +663,32 @@
+         int pe = invoke(1 /*own TCB*/, 6 /*TCBSetPriority*/, pm, 1, pcaps, 1, out);
+         if (pe) LOG("[disp] SetPriority pid=%d err=%d\n", p->pid, pe);
+     }
++    /* register the process' initial thread: tid == pid, fault ep slot 0
++       (minted above with badge pid). */
++    {
++        struct thread *mt = alloc_thread_slot();
++        if (!mt) { LOG("[disp] no thread slot for main pid=%d\n", p->pid); return -13; }
++        mt->tid = p->pid; mt->proc = p; mt->tcb_cap = p->tcb_cap;
++        mt->ep_slot = 0; mt->is_main = 1;
++        mt->fs_base = 0; mt->gs_base = 0;
++    }
+     return 0;
+ }
+ static void proc_teardown_objects(struct proc *p)
+ {
+-    /* suspend then delete caps; pages first */
+-    { word out[4]; invoke(p->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out); }
++    /* suspend every thread TCB of this process and delete its cap */
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used || t->proc != p) continue;
++        word out[4];
++        if (t->tcb_cap) {
++            invoke(t->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out);
++            delete_cap(t->tcb_cap);
++            if (t->tcb_cap == p->tcb_cap) p->tcb_cap = 0;
++        }
++        seccomp_thread_free(t);
++        t->used = 0; t->state = PR_FREE; t->tcb_cap = 0; t->proc = 0;
++    }
+     for (int i = p->npages - 1; i >= 0; i--) vm_unmap_page(p, p->pages[i].va);
+     for (int i = 0; i < p->nptcache; i++) if (p->ptcache[i].used) delete_cap(p->ptcache[i].cap);
+     /* fault_ep_cap is a slot in the child's own cnode (revoked with it) */
+@@ -624,13 +705,69 @@
+ }
+ void plat_kill_proc(struct proc *p, int sig, int *status_out)
+ {
+-    /* Suspend target thread (it may be fault-blocked; suspend is safe) and
+-       mark zombie with signalled wait status. */
+-    if (p->tcb_cap) { word out[4]; invoke(p->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out); }
++    /* Suspend every thread TCB of the target (they may be fault-blocked;
++       suspend is safe) and mark the process zombie with signalled status. */
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (t->used && t->proc == p && t->tcb_cap) {
++            word out[4]; invoke(t->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out);
++            t->state = PR_ZOMBIE;
++        }
++    }
+     p->state = PR_ZOMBIE;
+     p->exit_status = sig & 0x7f;
+     if (status_out) *status_out = p->exit_status;
+ }
++int plat_thread_count_alive(struct proc *p)
++{
++    int n = 0;
++    for (int i = 0; i < MAX_THREADS; i++)
++        if (threads[i].used && threads[i].proc == p && threads[i].state != PR_ZOMBIE) n++;
++    return n;
++}
++/* Resume up to nr_wake threads parked on futex word `uaddr`.  Returns the
++ * number actually resumed.  Called from futex_wake and clear_child_tid. */
++int plat_futex_wake(uint64_t uaddr, int nr_wake)
++{
++    int n = 0;
++    for (int i = 0; i < MAX_THREADS && n < nr_wake; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used || !t->futex_blocked || t->futex_uaddr != uaddr) continue;
++        word out[4];
++        int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
++        t->futex_blocked = 0;
++        if (!e) n++;
++        plat_log("[disp] futex wake tid=%d uaddr=%lx e=%d\n", t->tid, (unsigned long)uaddr, e);
++    }
++    return n;
++}
++/* Thread exit: clear child_tid (wakes joiners) and mark this thread dead.
++ * Returns 1 when it was the last live thread, so the process becomes a
++ * zombie with `status`; returns 0 when other threads keep it alive. */
++int plat_thread_exit(struct proc *p, struct thread *t, int status)
++{
++    if (t->tid_addr) {
++        uint32_t z = 0;
++        gmem_write(p, t->tid_addr, &z, 4);
++        plat_futex_wake(t->tid_addr, 1 << 20);
++        t->tid_addr = 0;
++    }
++    t->state = PR_ZOMBIE;
++    seccomp_thread_free(t);
++    if (plat_thread_count_alive(p) == 0) {
++        p->exit_status = status;
++        p->state = PR_ZOMBIE;
++        return 1;
++    }
++    return 0;
++}
++void plat_thread_group_exit(struct proc *p, int status)
++{
++    for (int i = 0; i < MAX_THREADS; i++)
++        if (threads[i].used && threads[i].proc == p) { threads[i].state = PR_ZOMBIE; seccomp_thread_free(&threads[i]); }
++    p->exit_status = status;
++    p->state = PR_ZOMBIE;
++}
+ int plat_collect_zombie(int ppid, int target, int *zpid, int *status, int *has_child)
+ {
+     *has_child = 0;
+@@ -659,6 +796,63 @@
+     ctx[18] = fs; ctx[19] = gs;
+ }
+ 
++/* CLONE_THREAD: create a new TCB in p's existing VSpace.  The thread shares
++ * cnode/vspace/ipc buffer/pages/fds with the process; it gets its own badged
++ * fault-endpoint slot (badge = tid), its own FS/GS base and TCB context. */
++#define CLONE_SETTLS_F      0x00080000ULL
++#define CLONE_PARENT_SETTID_F 0x00100000ULL
++#define CLONE_CHILD_CLEARTID_F 0x00200000ULL
++#define CLONE_CHILD_SETTID_F 0x01000000ULL
++int plat_thread_create(struct proc *p, struct thread *pt, struct uregs *regs,
++                       uint64_t clone_flags, uint64_t child_stack_top,
++                       uint64_t ptid_ptr, uint64_t ctid_ptr, uint64_t tls,
++                       int *tid_out)
++{
++    if (!child_stack_top) return -22; /* EINVAL: CLONE_THREAD needs a stack */
++    struct thread *nt = alloc_thread_slot();
++    if (!nt) return -11;
++    if (seccomp_inherit(pt, nt)) { free_thread_slot(nt); return -12; }
++    int tid = next_tid++;
++    nt->tid = tid; nt->proc = p; nt->is_main = 0;
++    nt->fs_base = (clone_flags & CLONE_SETTLS_F) ? tls : pt->fs_base;
++    nt->gs_base = pt->gs_base;
++    nt->tid_addr = (clone_flags & CLONE_CHILD_CLEARTID_F) ? ctid_ptr : 0;
++    uint32_t ep_slot = 1;
++    for (int i = 0; i < MAX_THREADS; i++)
++        if (threads[i].used && threads[i].proc == p && threads[i].ep_slot >= ep_slot)
++            ep_slot = threads[i].ep_slot + 1;
++    int e = mint_fault_ep(p, ep_slot, tid);
++    if (e) { LOG("[disp] thread mint ep err=%d pid=%d slot=%u\n", e, p->pid, ep_slot); free_thread_slot(nt); return -12; }
++    nt->ep_slot = ep_slot;
++    word tcb_slot;
++    e = alloc_object_evict(p, 1 /*TCB*/, 11, &tcb_slot);
++    if (e) { LOG("[disp] thread alloc tcb err=%d\n", e); free_thread_slot(nt); return -12; }
++    nt->tcb_cap = tcb_slot;
++    {
++        word caps[3] = { p->cnode_cap, p->pml4_cap, p->ipc_frame_cap };
++        word mrs[4] = { (word)ep_slot << 44, 10, 0, IPC_VA };
++        word out[4];
++        e = invoke(tcb_slot, 5 /*TCBConfigure*/, mrs, 4, caps, 3, out);
++        if (e) { LOG("[disp] thread TCBConfigure err=%d tid=%d\n", e, tid); delete_cap(tcb_slot); free_thread_slot(nt); return -12; }
++        word pcaps[1] = { tcb_slot }; word pm[1] = { 0 };
++        int pe = invoke(1 /*own TCB*/, 6 /*TCBSetPriority*/, pm, 1, pcaps, 1, out);
++        if (pe) LOG("[disp] thread SetPriority tid=%d err=%d\n", tid, pe);
++    }
++    struct uregs cr = *regs;
++    cr.rax = 0; cr.rip = regs->rip + 2; cr.rsp = child_stack_top;
++    nt->last_regs = cr;
++    uint64_t ctx[20]; ctx_from_uregs(&cr, nt->fs_base, nt->gs_base, ctx);
++    e = tcb_write_regs(tcb_slot, 1, ctx, 20);
++    if (e) { LOG("[disp] thread WriteRegisters err=%d tid=%d\n", e, tid); delete_cap(tcb_slot); free_thread_slot(nt); return -12; }
++    if (ptid_ptr) { uint32_t v = (uint32_t)tid; gmem_write(p, ptid_ptr, &v, 4); }
++    if ((clone_flags & CLONE_CHILD_SETTID_F) && ctid_ptr) { uint32_t v = (uint32_t)tid; gmem_write(p, ctid_ptr, &v, 4); }
++    *tid_out = tid;
++    plat_log("[disp] thread pid=%d tid=%d tcb=%lu ep_slot=%u stack=%lx fs=%lx pfs=%lx\n",
++             p->pid, tid, tcb_slot, ep_slot, (unsigned long)child_stack_top,
++             (unsigned long)nt->fs_base, (unsigned long)pt->fs_base);
++    return 0;
++}
++
+ /* The kernel's UnknownSyscall SP field is unreliable by a variable
+  * amount (delivery-mode dependent: direct vs queued transfer copy the
+  * saved rsp differently). For leaf syscall wrappers the true rsp is
+@@ -914,14 +1108,20 @@
+     *entry_out = eh.e_entry;
+     return 0;
+ }
+-int plat_exec(struct proc *p, const char *path, char argv[][256], int argc, char envp[][256], int envc)
++int plat_exec(struct proc *p, struct thread *t, const char *path, char argv[][256], int argc, char envp[][256], int envc)
+ {
++    if (t) { t->fs_base = 0; t->gs_base = 0; t->tid_addr = 0; }
+     const struct ramnode *node = 0; struct dynnode *dyn = 0; char norm[160];
+     int e = core_resolve_file(p, path, 1, &node, &dyn, norm);
+     if (e) { LOG("[disp] exec pid=%d path=%s resolve err=%d\n", p->pid, path, e); return e; }
+     const unsigned char *data; uint32_t len;
+     if (dyn) { data = dyn->data; len = dyn->len; } else { data = node->data; len = node->len; }
+-    if (!data) return -2;
++    if (!data) {
++        if (node && node->ff_id)
++            LOG("[disp] exec %s: FF-FS disk file (id=%u) needs file-backed mmap/exec; ff_fs_pread(0..%lu) interface ready\n",
++                norm, node->ff_id, (unsigned long)node->len);
++        return -2;
++    }
+     /* save fd table is in p (untouched by loader); cloexec fds closed by core before call */
+     /* Dynamic guest (ET_DYN, or ET_EXEC with PT_INTERP): hand over to the
+        F4 loader in LD_SO mode. It preloads main + PT_INTERP + the
+@@ -978,7 +1178,7 @@
+ }
+ 
+ /* ---------- fork ---------- */
+-int plat_fork(struct proc *parent, struct uregs *regs, uint64_t clone_flags,
++int plat_fork(struct proc *parent, struct thread *pt, struct uregs *regs, uint64_t clone_flags,
+               uint64_t child_stack, uint64_t ptid_ptr, uint64_t ctid_ptr, int *child_pid_out)
+ {
+     (void)clone_flags;
+@@ -992,8 +1192,10 @@
+     child->exe_node = parent->exe_node; child->exe_dyn = parent->exe_dyn;
+     child->brk_base = parent->brk_base; child->brk_cur = parent->brk_cur;
+     child->mmap_cursor = parent->mmap_cursor;
++    child->nfilemaps = parent->nfilemaps;
++    memcpy(child->filemaps, parent->filemaps, sizeof(parent->filemaps));
+     child->stack_top = parent->stack_top; child->stack_bottom_limit = parent->stack_bottom_limit;
+-    child->fs_base = parent->fs_base; child->gs_base = parent->gs_base;
++    child->fs_base = pt->fs_base; child->gs_base = pt->gs_base;
+     child->sigmask = parent->sigmask; child->umask = parent->umask;
+     memcpy(child->sigacts, parent->sigacts, sizeof(child->sigacts));
+     for (int i = 0; i < MAX_FD; i++) {
+@@ -1003,13 +1205,45 @@
+     child->fd_max = parent->fd_max;
+     int e = eng_create_objects(child);
+     if (e) { LOG("[disp] fork pid=%d create err=%d\n", pid, e); for (int i = 0; i < MAX_FD; i++) if (child->fds[i]) child->fds[i]->refcount--; proc_teardown_objects(child); return -12; }
++    /* the forked child's initial thread inherits the caller thread's TLS
++       and its seccomp filter stack (Linux copies the filter list on fork) */
++    { struct thread *ct = plat_thread_by_tid(child->pid);
++      if (ct) { ct->fs_base = pt->fs_base; ct->gs_base = pt->gs_base;
++                if (ctid_ptr && (clone_flags & 0x00200000ULL)) ct->tid_addr = ctid_ptr;
++                if (seccomp_inherit(pt, ct)) {
++                    LOG("[disp] fork seccomp inherit failed pid=%d\n", pid);
++                    for (int i = 0; i < MAX_FD; i++) if (child->fds[i]) child->fds[i]->refcount--;
++                    proc_teardown_objects(child);
++                    return -12;
++                } } }
+     /* copy pages */
+     unsigned char bounce[4096];
+     for (int i = 0; i < parent->npages; i++) {
+         struct pageent *pe = &parent->pages[i];
+         if (pe->kind == PG_IPC) continue;
+         uint64_t va = pe->va;
+-        word slot; e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
++        word slot;
++        if (pe->span > 1) {
++            /* LargePage: copy 4 KiB at a time into the child (correct, not
++               capacity-optimised; fork of a huge file map is rare). */
++            int e2 = large_win_map(pe->frame_cap);
++            if (e2) { LOG("[disp] fork large window err=%d va=%lx\n", e2, va); return -12; }
++            for (uint32_t k = 0; k < pe->span; k++) {
++                uint64_t v = pe->va + (uint64_t)k * 4096;
++                e = alloc_object(8, 12, &slot);
++                if (e) { large_win_unmap(pe->frame_cap); return -12; }
++                int _w2;
++                if (win_begin(child, v, slot, &_w2)) { delete_cap(slot); large_win_unmap(pe->frame_cap); return -12; }
++                memcpy((void *)(uintptr_t)WINDOW_VA, (void *)(uintptr_t)(LARGE_WINDOW_VA + (uint64_t)k * 4096), 4096);
++                win_end(child, v, slot, _w2);
++                if (add_page(child, v, slot, pe->kind)) { delete_cap(slot); large_win_unmap(pe->frame_cap); return -12; }
++                int er = page_map_guest(child, v, slot);
++                if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, v); large_win_unmap(pe->frame_cap); return -12; }
++            }
++            large_win_unmap(pe->frame_cap);
++            continue;
++        }
++        e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
+         { int _w1; if (win_begin(parent, va, pe->frame_cap, &_w1)) { delete_cap(slot); return -12; }
+         memcpy(bounce, (void *)(uintptr_t)WINDOW_VA, 4096);
+         win_end(parent, va, pe->frame_cap, _w1); }
+@@ -1023,7 +1257,7 @@
+     struct uregs cr = *regs; cr.rax = 0; cr.rip = regs->rip + 2; cr.rsp = regs->rsp; /* resume after clone syscall */
+     child->last_regs = cr;
+     if (ctid_ptr) { uint32_t v = (uint32_t)pid; gmem_write(child, ctid_ptr, &v, 4); }
+-    uint64_t ctx[20]; ctx_from_uregs(&cr, parent->fs_base, parent->gs_base, ctx);
++    uint64_t ctx[20]; ctx_from_uregs(&cr, pt->fs_base, pt->gs_base, ctx);
+     e = tcb_write_regs(child->tcb_cap, 1, ctx, 20);
+     if (e) LOG("[disp] fork start child err=%d\n", e);
+     *child_pid_out = pid;
+@@ -1032,10 +1266,408 @@
+     return 0;
+ }
+ 
++/* ---------- file-backed mmap (FF-FS) ----------
++ * Ranges registered by mmap(fd) are backed by the disk image; pages are
++ * materialized only when the guest faults them in (ld.so reserves the
++ * whole 184 MiB span of libxul before mapping segments, so eager copies
++ * would exhaust frames/caps). A page fault inside a range reads the
++ * corresponding image offset via ff_fs_pread() into a fresh frame.
++ *
++ * Capacity: the root CNode has only ~4k free slots, one per resident
++ * frame. Fully covered 2 MiB chunks are therefore backed by a seL4
++ * LargePage (one cap per 512 pages); edges and split ranges stay 4 KiB.
++ * A partially munmapped LargePage is demoted: its content is copied into
++ * 4 KiB frames for the pages that remain mapped (private writes kept).
++ */
++#define LARGE_WINDOW2_VA (LARGE_WINDOW_VA + LARGE_PAGE_SIZE)
++
++static void vm_filemap_log(const char *what, struct proc *p, uint64_t a, uint64_t b, uint64_t c)
++{
++    LOG("[disp] filemap %s pid=%d a=%lx b=%lx c=%lx n=%d\n", what, p->pid, a, b, c, p->nfilemaps);
++}
++
++/* Ensure PDPT+PD for va exist, but do NOT create a page table.
++ * *pt_present is set when the PD slot already holds a PT (LargePage_Map
++ * would then be rejected by the kernel). */
++static int ensure_pd(struct proc *p, uint64_t va, int *pt_present)
++{
++    uint64_t pml4_idx = (va >> 39) & 511;
++    uint64_t pdpt_idx = (va >> 30) & 511;
++    uint64_t pd_idx = (va >> 21) & 511;
++    uint64_t key_pdpt = 0x300000000ULL | pml4_idx;
++    uint64_t key_pd = 0x200000000ULL | (pml4_idx << 9) | pdpt_idx;
++    uint64_t key_pt = 0x100000000ULL | (pml4_idx << 18) | (pdpt_idx << 9) | pd_idx;
++    uint32_t pdpt_cap = 0, pd_cap = 0;
++    if (pt_present) *pt_present = 0;
++    for (int i = 0; i < p->nptcache; i++) {
++        struct ptcache *e = &p->ptcache[i];
++        if (!e->used) continue;
++        if (e->key == key_pdpt) pdpt_cap = e->cap;
++        else if (e->key == key_pd) pd_cap = e->cap;
++        else if (e->key == key_pt && pt_present) *pt_present = 1;
++    }
++    word out[4];
++    if (!pdpt_cap) {
++        word slot; int er = alloc_object(5 /*PDPT*/, 12, &slot); if (er) return er;
++        word caps[1] = { p->pml4_cap }; word mrs[2] = { pml4_idx << 39, 0 };
++        er = invoke(slot, 33 /*PDPT_Map*/, mrs, 2, caps, 1, out); if (er) return -200 - er;
++        if (p->nptcache >= MAX_PTCACHE) return -300;
++        p->ptcache[p->nptcache].key = key_pdpt; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++    }
++    if (!pd_cap) {
++        uint64_t vaddr = (pml4_idx << 39) | (pdpt_idx << 30);
++        word slot; int er = alloc_object(11 /*PD*/, 12, &slot); if (er) return er;
++        word caps[1] = { p->pml4_cap }; word mrs[2] = { vaddr, 0 };
++        er = invoke(slot, 35 /*PD_Map*/, mrs, 2, caps, 1, out); if (er) return -400 - er;
++        if (p->nptcache >= MAX_PTCACHE) return -300;
++        p->ptcache[p->nptcache].key = key_pd; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
++    }
++    return 0;
++}
++
++/* Map a 2 MiB frame into the root scratch window. A minted copy is used
++ * so the original cap may stay mapped in a guest vspace (same technique
++ * as win_begin for 4 KiB frames). */
++static word large_win_slot;
++static int large_win_map(word cap)
++{
++    int ptp = 0;
++    int e = ensure_pd(&root_vspace_holder, LARGE_WINDOW_VA, &ptp);
++    if (e) { LOG("[disp] large window ensure_pd err=%d\n", e); return e; }
++    if (ptp) { LOG("[disp] large window PD slot already has a PT (cap=%lu)\n", cap); return -1; }
++    if (large_win_slot) return -2;
++    word sslot = slot_alloc();
++    if (!sslot) return -100;
++    word rcaps[1] = { ROOT_CNODE_CAP }; word out[4];
++    word mm[6] = { sslot, 64, cap, 64, 15, 0 };
++    int me = invoke(ROOT_CNODE_CAP, 21 /*CNodeMint*/, mm, 6, rcaps, 1, out);
++    if (me) { slot_free(sslot); LOG("[disp] large window mint err=%d cap=%lu\n", me, cap); return me; }
++    word caps[1] = { ROOT_VSPACE_CAP }; word mrs[3] = { LARGE_WINDOW_VA, 15, 0 };
++    int r = invoke(sslot, 39 /*Page_Map*/, mrs, 3, caps, 1, out);
++    if (r) { delete_cap(sslot); LOG("[disp] large window Page_Map err=%d cap=%lu\n", r, cap); return r; }
++    large_win_slot = sslot;
++    return 0;
++}
++static void large_win_unmap(word cap)
++{
++    (void)cap;
++    if (!large_win_slot) return;
++    word out[4]; invoke(large_win_slot, 40 /*Page_Unmap*/, 0, 0, 0, 0, out);
++    delete_cap(large_win_slot);
++    large_win_slot = 0;
++}
++
++/* Page_Map for a frame spanning `span` pages (1 = Page, 512 = LargePage). */
++static int page_map_guest_span(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t span)
++{
++    if (span > 1) {
++        int ptp = 0;
++        int e = ensure_pd(p, va_page, &ptp);
++        if (e) return e;
++        if (ptp) return -770; /* PT already installed: cannot map a LargePage here */
++    } else {
++        int e = ensure_tables(p, va_page);
++        if (e) return e;
++    }
++    word caps[1] = { p->pml4_cap };
++    word mrs[3] = { va_page, 15 /*AllRights*/, 0 };
++    word out[4];
++    int e = invoke(frame_cap, 39 /*Page_Map*/, mrs, 3, caps, 1, out);
++    if (e) return -600 - e;
++    struct pageent *pe = find_page(p, va_page); if (pe) pe->mapped = 1;
++    return 0;
++}
++
++int vm_add_filemap(struct proc *p, uint64_t start, uint64_t end, uint32_t ff_id, uint64_t file_off, uint32_t flags)
++{
++    struct filemap old[MAX_FILEMAPS];
++    int no = p->nfilemaps;
++    if (no > MAX_FILEMAPS) no = MAX_FILEMAPS;
++    memcpy(old, p->filemaps, (uint64_t)no * sizeof(old[0]));
++    p->nfilemaps = 0;
++    for (int i = 0; i < no; i++) {
++        struct filemap *r = &old[i];
++        if (r->end <= start || r->start >= end) {
++            if (p->nfilemaps < MAX_FILEMAPS) p->filemaps[p->nfilemaps++] = *r;
++        } else {
++            if (r->start < start && p->nfilemaps < MAX_FILEMAPS) {
++                struct filemap k = *r; k.end = start;
++                p->filemaps[p->nfilemaps++] = k;
++            }
++            if (r->end > end && p->nfilemaps < MAX_FILEMAPS) {
++                struct filemap k = *r;
++                k.start = end;
++                k.file_off = r->file_off + (end - r->start);
++                p->filemaps[p->nfilemaps++] = k;
++            }
++        }
++    }
++    if (p->nfilemaps >= MAX_FILEMAPS) { vm_filemap_log("table-full", p, start, end, 0); return -12; }
++    struct filemap *n = &p->filemaps[p->nfilemaps++];
++    n->start = start; n->end = end; n->file_off = file_off; n->ff_id = ff_id; n->flags = flags;
++    return 0;
++}
++
++static struct filemap *vm_find_filemap(struct proc *p, uint64_t va)
++{
++    for (int i = p->nfilemaps - 1; i >= 0; i--)
++        if (va >= p->filemaps[i].start && va < p->filemaps[i].end) return &p->filemaps[i];
++    return 0;
++}
++
++int vm_is_filemap(struct proc *p, uint64_t va)
++{
++    return vm_find_filemap(p, va & PAGE_MASK) != 0;
++}
++
++/* Reclaim one CNode slot under pressure: unmap a file-backed 4 KiB page
++ * whose frame still matches the file on disk (clean).  Dirty pages are
++ * never evicted: there is no swap, and the guest may have written to them.
++ * The next guest fault re-reads the page with ff_fs_pread.
++ * LRU: pages carry a 16-bit age (modular); the oldest clean page wins, so a
++ * working set slightly over budget degrades instead of livelocking. */
++static uint32_t evict_clock;
++static int evict_file_page(struct proc *p)
++{
++    static unsigned char tmp[4096];
++    static int ev_reason[6]; /* 0 no-fm 1 pread 2 win 3 dirty 4 evicted */
++    for (int attempt = 0; attempt < 256; attempt++) {
++        int best = -1; uint32_t best_age = 0;
++        for (int i = 0; i < p->npages; i++) {
++            struct pageent *e = &p->pages[i];
++            if (e->kind != PG_FILE || e->span > 1 || !e->mapped) continue;
++            if (p->page_age[i] & 0x8000) continue; /* known dirty */
++            uint32_t age = (uint16_t)((evict_clock & 0x7fff) - (p->page_age[i] & 0x7fff)) & 0x7fff;
++            if (best < 0 || age > best_age) { best = i; best_age = age; }
++        }
++        if (best < 0) { ev_reason[0]++; return 0; }
++        struct pageent *e = &p->pages[best];
++        struct filemap *fm = vm_find_filemap(p, e->va);
++        if (!fm) { ev_reason[0]++; p->page_age[best] = (uint16_t)evict_clock; continue; }
++        uint64_t foff = fm->file_off + (e->va - fm->start);
++        int r = ff_fs_pread(fm->ff_id, foff, tmp, 4096);
++        if (r < 0) { ev_reason[1]++; p->page_age[best] = (uint16_t)evict_clock; continue; }
++        int _was;
++        int we = win_begin(p, e->va, e->frame_cap, &_was);
++        if (we) { ev_reason[2]++;
++            if (ev_reason[2] < 5) LOG("[disp] evict win fail va=%lx err=%d\n", e->va, we);
++            p->page_age[best] = (uint16_t)evict_clock; continue; }
++        unsigned char *g = (unsigned char *)(uintptr_t)WINDOW_VA;
++        int same = 1;
++        for (int k = 0; k < 4096; k++) {
++            unsigned char expect = (k < r) ? tmp[k] : 0;
++            if (g[k] != expect) { same = 0; break; }
++        }
++        win_end(p, e->va, e->frame_cap, _was);
++        if (!same) { ev_reason[3]++; p->page_age[best] |= 0x8000; continue; } /* dirty: skip from now on */
++        word out[4];
++        invoke(e->frame_cap, 40 /*PageUnmap*/, 0, 0, 0, 0, out);
++        delete_cap(e->frame_cap);
++        p->pages[best] = p->pages[p->npages - 1];
++        p->page_age[best] = p->page_age[p->npages - 1];
++        p->npages--;
++        ev_reason[4]++;
++        static int nevict;
++        if ((nevict++ & 255) == 0)
++            LOG("[disp] filemap evict pid=%d va=%lx (n=%d npages=%d)\n", p->pid, e->va, nevict, p->npages);
++        return 1;
++    }
++    LOG("[disp] evict give-up: nofm=%d pread=%d win=%d dirty=%d evicted=%d\n",
++        ev_reason[0], ev_reason[1], ev_reason[2], ev_reason[3], ev_reason[4]);
++    return 0;
++}
++/* alloc a cap slot; on CNode exhaustion evict clean file pages (same proc)
++ * and retry.  Only -100 (no free slot) is retried; untyped exhaustion is not.
++ * evict_busy stops recursion: eviction itself needs window/table caps. */
++static int evict_busy;
++static int alloc_object_evict(struct proc *p, word type, word size_bits, word *slot)
++{
++    int er = alloc_object(type, size_bits, slot);
++    if (evict_busy) return er;
++    for (int t = 0; er == -100 && t < 256; t++) {
++        evict_busy = 1;
++        int got = evict_file_page(p);
++        evict_busy = 0;
++        if (!got) break;
++        er = alloc_object(type, size_bits, slot);
++    }
++    return er;
++}
++
++/* Map one file-backed page at va. Tries a LargePage for a fully covered
++ * 2 MiB chunk first; falls back to a 4 KiB page. Returns 0 on success,
++ * -errno on failure, 1 if va is not file-backed. */
++static int vm_map_file_page(struct proc *p, uint64_t va, struct filemap *fm)
++{
++    uint64_t chunk = va & ~(LARGE_PAGE_SIZE - 1);
++    if (chunk >= fm->start && chunk + LARGE_PAGE_SIZE <= fm->end) {
++        int busy = 0;
++        for (int i = 0; i < p->npages && !busy; i++) {
++            struct pageent *pe = &p->pages[i];
++            uint64_t ps = pe->va, pd = pe->va + (uint64_t)pe->span * 4096;
++            if (ps < chunk + LARGE_PAGE_SIZE && pd > chunk) busy = 1;
++        }
++        int ptp = 0;
++        int pe2 = busy ? -1 : ensure_pd(p, chunk, &ptp);
++        if (!busy && pe2 == 0 && !ptp) {
++            word slot; int er = alloc_object_evict(p, 9 /*LargePage*/, 21, &slot);
++            if (!er) {
++                er = large_win_map(slot);
++                if (!er) {
++                    uint64_t foff = fm->file_off + (chunk - fm->start);
++                    unsigned char *w = (unsigned char *)(uintptr_t)LARGE_WINDOW_VA;
++                    memset(w, 0, LARGE_PAGE_SIZE);
++                    int r = ff_fs_pread(fm->ff_id, foff, w, (uint32_t)LARGE_PAGE_SIZE);
++                    large_win_unmap(slot);
++                    if (r < 0) { delete_cap(slot); LOG("[disp] filemap large pread FAILED pid=%d id=%u off=%lx err=%d\n", p->pid, fm->ff_id, foff, r); return -5; }
++                    if (add_page(p, chunk, slot, PG_FILE)) { delete_cap(slot); return -12; }
++                    { struct pageent *na = find_page(p, chunk); if (na) p->page_age[na - p->pages] = (uint16_t)(evict_clock++ & 0x7fff); }
++                    struct pageent *pe = find_page(p, chunk); if (pe) pe->span = 512;
++                    er = page_map_guest_span(p, chunk, slot, 512);
++                    if (!er) {
++                        static int nlarge;
++                        if ((nlarge++ & 15) == 0) LOG("[disp] filemap LARGE pid=%d va=%lx id=%u off=%lx (n=%d)\n", p->pid, chunk, fm->ff_id, foff, nlarge);
++                        return 0;
++                    }
++                    vm_unmap_page(p, chunk);
++                    LOG("[disp] filemap large guest map err=%d va=%lx; falling back 4K\n", er, chunk);
++                } else delete_cap(slot);
++            } else LOG("[disp] filemap large alloc err=%d va=%lx\n", er, chunk);
++        }
++    }
++    uint64_t foff = fm->file_off + (va - fm->start);
++    word slot; int er = alloc_object_evict(p, 8 /*Page*/, 12, &slot);
++    if (er) { LOG("[disp] filemap alloc frame FAILED pid=%d va=%lx err=%d npages=%d\n", p->pid, va, er, p->npages); return -12; }
++    int _was; er = win_begin(p, va, slot, &_was);
++    if (er) { delete_cap(slot); LOG("[disp] filemap win_begin err=%d va=%lx\n", er, va); return -12; }
++    unsigned char *w = (unsigned char *)(uintptr_t)WINDOW_VA;
++    memset(w, 0, 4096);
++    int r = ff_fs_pread(fm->ff_id, foff, w, 4096);
++    win_end(p, va, slot, _was);
++    if (r < 0) { delete_cap(slot); LOG("[disp] filemap pread FAILED pid=%d id=%u off=%lx err=%d\n", p->pid, fm->ff_id, foff, r); return -5; }
++    if (add_page(p, va, slot, PG_FILE)) { delete_cap(slot); return -12; }
++    { struct pageent *na = find_page(p, va); if (na) p->page_age[na - p->pages] = (uint16_t)(evict_clock++ & 0x7fff); }
++    er = page_map_guest(p, va, slot);
++    if (er) { LOG("[disp] filemap map guest err=%d va=%lx\n", er, va); return -12; }
++    return 0;
++}
++
++/* Register a file-backed mmap. fixed!=0 honours addr and first tears the
++ * range down; otherwise the bump cursor is used. */
++int vm_mmap_file(struct proc *p, uint64_t addr, uint64_t plen, uint32_t flags,
++                 uint32_t ff_id, uint64_t off, uint64_t *out)
++{
++    int fixed = (flags & 0x10) != 0;
++    uint64_t use;
++    if (fixed) {
++        if (addr & 4095) return -22;
++        use = addr;
++        vm_munmap_range(p, use, use + plen);
++    } else {
++        use = p->mmap_cursor;
++        if (use + plen > MMAP_REGION_HIGH || use + plen < use) return -12;
++        p->mmap_cursor += plen;
++    }
++    int e = vm_add_filemap(p, use, use + plen, ff_id, off, flags);
++    if (e) return e;
++    vm_filemap_log("mmap", p, use, plen, off);
++    /* Eager LargePage promotion: every 2 MiB chunk fully covered by this
++       range is mapped whole right away.  Once any 4 KiB page exists in a
++       chunk, its PT entry blocks a 2 MiB page forever (ensure_pd ptp!=0),
++       so demand-faulting first would lock big ranges into 4 KiB caps.
++       1 cap per 2 MiB keeps the root CNode budget workable. */
++    if (plen >= LARGE_PAGE_SIZE) {
++        static int neager, nfail;
++        for (uint64_t ch = (use + LARGE_PAGE_SIZE - 1) & ~(LARGE_PAGE_SIZE - 1);
++             ch + LARGE_PAGE_SIZE <= use + plen; ch += LARGE_PAGE_SIZE) {
++            struct filemap *fm2 = vm_find_filemap(p, ch);
++            if (!fm2) continue;
++            if (vm_map_file_page(p, ch, fm2) == 0) neager++; else nfail++;
++        }
++        if (((neager + nfail) & 63) == 0)
++            LOG("[disp] filemap eager pid=%d mapped=%d failed=%d\n", p->pid, neager, nfail);
++    }
++    *out = use;
++    return 0;
++}
++
++/* Copy the still-valid part of a LargePage into 4 KiB frames before
++ * dropping it (a munmap split the chunk). [start,end) is the munmapped
++ * range; filemap ranges are already updated by the caller. */
++static void vm_demote_large(struct proc *p, int idx, uint64_t start, uint64_t end)
++{
++    struct pageent *pe = &p->pages[idx];
++    uint64_t base = pe->va;
++    uint32_t cap = pe->frame_cap;
++    if (pe->mapped) { word out[4]; invoke(cap, 40, 0, 0, 0, 0, out); pe->mapped = 0; }
++    if (large_win_map(cap)) return;
++    /* drop the registry entry but keep the cap alive for the window */
++    p->pages[idx] = p->pages[p->npages - 1]; p->npages--;
++    int kept = 0;
++    for (uint64_t va = base; va < base + LARGE_PAGE_SIZE; va += 4096) {
++        if (va >= start && va < end) continue;
++        if (!vm_find_filemap(p, va)) continue;
++        word ns; if (alloc_object(8, 12, &ns)) { LOG("[disp] demote alloc fail va=%lx\n", va); break; }
++        int _was; if (win_begin(p, va, ns, &_was)) { delete_cap(ns); break; }
++        memcpy((void *)(uintptr_t)WINDOW_VA, (void *)(uintptr_t)(LARGE_WINDOW_VA + (va - base)), 4096);
++        win_end(p, va, ns, _was);
++        add_page(p, va, ns, PG_FILE);
++        { struct pageent *na = find_page(p, va); if (na) p->page_age[na - p->pages] = (uint16_t)(evict_clock++ & 0x7fff); }
++        if (page_map_guest(p, va, ns)) break;
++        kept++;
++    }
++    large_win_unmap(cap);
++    delete_cap(cap);
++    LOG("[disp] filemap demote pid=%d base=%lx kept=%d [%lx,%lx)\n", p->pid, base, kept, start, end);
++}
++
++/* Remove filemaps in [start,end) and unmap any materialized pages there. */
++void vm_munmap_range(struct proc *p, uint64_t start, uint64_t end)
++{
++    start &= PAGE_MASK; end = (end + 4095) & PAGE_MASK;
++    if (end <= start) return;
++    {
++        struct filemap old[MAX_FILEMAPS];
++        int no = p->nfilemaps; if (no > MAX_FILEMAPS) no = MAX_FILEMAPS;
++        memcpy(old, p->filemaps, (uint64_t)no * sizeof(old[0]));
++        p->nfilemaps = 0;
++        for (int i = 0; i < no; i++) {
++            struct filemap *r = &old[i];
++            if (r->end <= start || r->start >= end) { if (p->nfilemaps < MAX_FILEMAPS) p->filemaps[p->nfilemaps++] = *r; }
++            else {
++                if (r->start < start && p->nfilemaps < MAX_FILEMAPS) { struct filemap k = *r; k.end = start; p->filemaps[p->nfilemaps++] = k; }
++                if (r->end > end && p->nfilemaps < MAX_FILEMAPS) { struct filemap k = *r; k.start = end; k.file_off = r->file_off + (end - r->start); p->filemaps[p->nfilemaps++] = k; }
++            }
++        }
++    }
++    for (int i = p->npages - 1; i >= 0; i--) {
++        struct pageent *pe = &p->pages[i];
++        uint64_t pstart = pe->va, pend = pe->va + (uint64_t)pe->span * 4096;
++        if (pend <= start || pstart >= end) continue;
++        if (pstart >= start && pend <= end) vm_unmap_page(p, pe->va);
++        else if (pe->span > 1) vm_demote_large(p, i, start, end);
++        else vm_unmap_page(p, pe->va);
++    }
++}
++
++void vm_filemaps_clear(struct proc *p) { p->nfilemaps = 0; }
++
+ /* ---------- demand paging ---------- */
+ int vm_demand_page(struct proc *p, uint64_t addr)
+ {
+     uint64_t va = addr & PAGE_MASK;
++    struct filemap *fm = vm_find_filemap(p, va);
++    if (fm) {
++        int e = vm_map_file_page(p, va, fm);
++        if (e == 0) {
++            static int nfilefault;
++            if ((nfilefault++ & 63) == 0)
++                LOG("[disp] vmfault file pid=%d va=%lx id=%u off=%lx (n=%d)\n", p->pid, va, fm->ff_id,
++                    fm->file_off + (va - fm->start), nfilefault);
++            return 0;
++        }
++        return e;
++    }
+     if (va >= STACK_LIMIT_BOTTOM && va < STACK_TOP) {
+         int e = vm_map_page_at(p, va);
+         if (e == 0) { struct pageent *pe = find_page(p, va); if (pe) pe->kind = PG_STACK; LOG("[disp] vmfault stack-grow pid=%d addr=%lx\n", p->pid, addr); }
+@@ -1068,6 +1700,495 @@
+     return -1;
+ }
+ 
++/* ---------- generic IOPort/PCI/vspace helpers (ported from graphics base) ----------
++ * seL4 x86 invocation labels (verified against the pristine kernel debug info):
++ *   PageMap=39 PageUnmap=40 PageGetAddress=41 ASIDPoolAssign=43
++ *   IOPortControlIssue=44 IOPortIn8=45 In16=46 In32=47 Out8=48 Out16=49 Out32=50 */
++static word pci_ioport_cap;
++
++static int io_in8c(word cap, int port, int *val)
++{
++    word mrs[1] = { (word)port }; word out[4];
++    int e = invoke(cap, 45, mrs, 1, 0, 0, out);
++    if (e) return e;
++    *val = (int)(out[0] & 0xff);
++    return 0;
++}
++static int io_out8c(word cap, int port, int val)
++{
++    word mrs[2] = { (word)port, (word)val };
++    return invoke(cap, 48, mrs, 2, 0, 0, 0);
++}
++static int io_in16c(word cap, int port, uint32_t *val)
++{
++    word mrs[1] = { (word)port }; word out[4];
++    int e = invoke(cap, 46, mrs, 1, 0, 0, out);
++    if (e) return e;
++    *val = (uint32_t)(out[0] & 0xffff);
++    return 0;
++}
++static int io_out16c(word cap, int port, uint32_t val)
++{
++    word mrs[2] = { (word)port, (word)val };
++    return invoke(cap, 49, mrs, 2, 0, 0, 0);
++}
++static int io_in32c(word cap, int port, uint32_t *val)
++{
++    word mrs[1] = { (word)port }; word out[4];
++    int e = invoke(cap, 47, mrs, 1, 0, 0, out);
++    if (e) return e;
++    *val = (uint32_t)out[0];
++    return 0;
++}
++static int io_out32c(word cap, int port, uint32_t val)
++{
++    word mrs[2] = { (word)port, (word)val };
++    return invoke(cap, 50, mrs, 2, 0, 0, 0);
++}
++static int issue_ioport_range(word start, word end, word *cap_out, const char *name)
++{
++    word slot = slot_alloc();
++    word caps[1] = { ROOT_CNODE_CAP };
++    word mrs[4] = { start, end, slot, 64 };
++    word out[4];
++    int e = invoke(IOPORT_CONTROL_CAP, 44, mrs, 4, caps, 1, out);
++    LOG("[boot] IOPort issue %s [%lx,%lx] slot=%lu err=%d\n", name, start, end, slot, e);
++    if (e == 0 && cap_out) *cap_out = slot;
++    return e;
++}
++static int page_get_addr(word cap, uint64_t *out)
++{
++    word o[4];
++    int e = invoke(cap, 41 /*PageGetAddress*/, 0, 0, 0, 0, o);
++    if (e == 0 && out) *out = o[0];
++    return e;
++}
++/* PCI config via mechanism #1 on pci_ioport_cap. */
++static uint32_t pci_rd32(int dev, int fn, int reg)
++{
++    uint32_t addr = 0x80000000u | ((uint32_t)dev << 11) | ((uint32_t)fn << 8) | (uint32_t)(reg & 0xfc);
++    uint32_t v = 0xffffffffu;
++    if (io_out32c(pci_ioport_cap, 0xcf8, addr)) return v;
++    io_in32c(pci_ioport_cap, 0xcfc, &v);
++    return v;
++}
++static void pci_wr32(int dev, int fn, int reg, uint32_t val)
++{
++    uint32_t addr = 0x80000000u | ((uint32_t)dev << 11) | ((uint32_t)fn << 8) | (uint32_t)(reg & 0xfc);
++    io_out32c(pci_ioport_cap, 0xcf8, addr);
++    io_out32c(pci_ioport_cap, 0xcfc, val);
++}
++
++/* ---------- FF-FS: virtio-blk PCI legacy, read-only, userspace ----------
++ * Driver model: virtio 0.9.5 legacy PCI (I/O BAR0, queue PFN register),
++ * selected in QEMU with `-device virtio-blk-pci,disable-modern=on`
++ * (device id 0x1001). No IRQ: the driver polls the used ring. DMA frames
++ * are ordinary RAM Pages retyped from the bootinfo untyped list, mapped
++ * in the root vspace, physical addresses obtained with PageGetAddress.
++ *
++ * Queue memory: legacy QEMU derives avail = desc + 16*qsize and
++ * used = align(avail + 6 + 2*qsize, 4096). With the device-mandated
++ * qsize=256 that is desc|avail|used = 3 consecutive 4K pages (qsize<=128
++ * needs 2). ff_alloc_queue_pages() retypes pages until it observes a run
++ * of `want` physically consecutive pages and uses that run.
++ */
++#define FF_DMA_VA        0x9500000000ULL  /* 64 KiB window in root vspace  */
++#define FF_QUEUE_VA      (FF_DMA_VA + 0x0000)
++#define FF_REQ_VA        (FF_DMA_VA + 0x8000)
++#define FF_STATUS_VA     (FF_DMA_VA + 0x9000)
++#define FF_MAX_CHUNK     3584u            /* 7 sectors: hdr(16)+data in 4K */
++#define FF_MAX_ENTRIES   FF_FS_MAX_ENTRIES
++
++struct ffent {
++    uint64_t off;
++    uint64_t size;
++    uint32_t mode;
++    char path[FF_FS_NAME_MAX];
++};
++
++static word ff_ioport_cap;
++static uint32_t ff_bar_io;
++static int ff_ready;
++static uint16_t ff_qsize;
++static uint16_t ff_avail_idx;
++static uint64_t ff_capacity_sectors;
++static uint64_t ff_image_bytes;
++static int ff_entry_count;
++static struct ffent ff_entries[FF_MAX_ENTRIES];
++static unsigned char ff_index_raw[FF_MAX_ENTRIES * FF_FS_ENTRY_SIZE];
++static volatile unsigned char *ff_desc, *ff_avail, *ff_used;
++static volatile unsigned char *ff_req, *ff_status;
++static uint64_t ff_desc_pa, ff_req_pa, ff_status_pa;
++
++static int ff_map_ram_page(uint64_t va, word *slot_out, uint64_t *pa_out)
++{
++    word slot = 0;
++    int e = alloc_object(8 /*Page*/, 12, &slot);
++    if (e) { LOG("[fffs] alloc RAM page err=%d va=%lx\n", e, va); return e; }
++    uint64_t pa = 0;
++    e = page_get_addr(slot, &pa);
++    if (e) { LOG("[fffs] GetAddress err=%d slot=%lu\n", e, slot); return e; }
++    e = ensure_tables(&root_vspace_holder, va);
++    if (e) { LOG("[fffs] ensure_tables err=%d va=%lx\n", e, va); return e; }
++    word caps[1] = { ROOT_VSPACE_CAP };
++    word mrs[3] = { va, 15, 0 };
++    word out[4];
++    e = invoke(slot, 39 /*PageMap*/, mrs, 3, caps, 1, out);
++    if (e) { LOG("[fffs] PageMap err=%d va=%lx pa=%lx\n", e, va, pa); return e; }
++    if (slot_out) *slot_out = slot;
++    if (pa_out) *pa_out = pa;
++    return 0;
++}
++
++static void ff_zero_page(uint64_t va)
++{
++    volatile unsigned char *p = (volatile unsigned char *)(uintptr_t)va;
++    for (int i = 0; i < 4096; i++) p[i] = 0;
++}
++
++static int ff_io_in8(uint32_t off, int *v)  { return io_in8c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out8(uint32_t off, int v)  { return io_out8c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_in16(uint32_t off, uint32_t *v) { return io_in16c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out16(uint32_t off, uint32_t v) { return io_out16c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_in32(uint32_t off, uint32_t *v) { return io_in32c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++static int ff_io_out32(uint32_t off, uint32_t v) { return io_out32c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
++
++/* Locate the transitional virtio-blk device. Modern-only devices
++ * (0x1042 / memory BAR0) are reported explicitly: this driver is legacy
++ * on purpose, see README. */
++static int ff_pci_find(int *dev_out, int *fn_out, uint32_t *bar0_out)
++{
++    int modern_dev = -1, modern_fn = -1;
++    uint32_t modern_bar = 0;
++    for (int dev = 0; dev < 32; dev++) {
++        for (int fn = 0; fn < 8; fn++) {
++            uint32_t id = pci_rd32(dev, fn, 0x00);
++            uint16_t vendor = (uint16_t)id, device = (uint16_t)(id >> 16);
++            if (vendor != 0x1af4) continue;
++            if (device != 0x1001 && device != 0x1042) continue;
++            uint32_t bar0 = pci_rd32(dev, fn, 0x10);
++            uint32_t cls = pci_rd32(dev, fn, 0x08);
++            LOG("[fffs] PCI %02x:%02x vendor=%04x device=%04x class=%06x BAR0=%08x\n",
++                dev, fn, vendor, device, cls >> 8, bar0);
++            if (device == 0x1001 && (bar0 & 1)) {
++                *dev_out = dev; *fn_out = fn; *bar0_out = bar0; return 0;
++            }
++            if (device == 0x1042 || !(bar0 & 1)) {
++                modern_dev = dev; modern_fn = fn; modern_bar = bar0;
++            }
++        }
++    }
++    if (modern_dev >= 0) {
++        LOG("[fffs] BLOCKED: modern-only virtio-blk %02x:%02x.%d BAR0=%08x; this driver implements legacy "
++            "(use -device virtio-blk-pci,disable-modern=on)\n", modern_dev, modern_fn, modern_bar);
++    } else {
++        LOG("[fffs] BLOCKED: no virtio-blk PCI device (vendor 1af4 device 1001) found\n");
++    }
++    return -1;
++}
++
++/* Retype pages until a run of `want` physically consecutive pages is
++ * observed. Legacy virtio derives avail/used from the descriptor page
++ * address, so physical contiguity of the whole ring area is mandatory.
++ * Fills slots/pas/vas[0..want-1]; earlier pages of the run are leaked
++ * (documented: at most 16 pages are retyped here). */
++static int ff_alloc_queue_pages(int want, word *slots, uint64_t *pas, uint64_t *vas)
++{
++    uint64_t rpa[16], rva[16];
++    word rsl[16];
++    int n = 0, run = 0;
++    for (int i = 0; i < 16; i++) {
++        uint64_t va = FF_QUEUE_VA + (uint64_t)i * 0x1000;
++        int e = ff_map_ram_page(va, &rsl[n], &rpa[n]);
++        if (e) return e;
++        rva[n] = va; n++;
++        if (n >= 2 && rpa[n - 1] == rpa[n - 2] + 4096) run++; else run = 1;
++        if (run >= want) {
++            int base = n - want;
++            for (int k = 0; k < want; k++) {
++                slots[k] = rsl[base + k]; pas[k] = rpa[base + k]; vas[k] = rva[base + k];
++            }
++            if (base > 0) LOG("[fffs] queue run found after %d pages (earlier %d leaked)\n", n, base);
++            return 0;
++        }
++    }
++    LOG("[fffs] BLOCKED: no physically contiguous run of %d pages after 16 allocations\n", want);
++    return -2;
++}
++
++static int ff_virtio_read(uint64_t sector, uint32_t nsec)
++{
++    if (!ff_ready) return -1;
++    if (nsec == 0 || nsec > 7) return -2;
++    if (sector + nsec > ff_capacity_sectors) {
++        LOG("[fffs] read past capacity sector=%lu nsec=%u cap=%lu\n", sector, nsec, ff_capacity_sectors);
++        return -3;
++    }
++    uint32_t len = nsec * 512u;
++
++    *(volatile uint32_t *)(ff_req + 0) = 0; /* VIRTIO_BLK_T_IN */
++    *(volatile uint32_t *)(ff_req + 4) = 0; /* ioprio */
++    *(volatile uint64_t *)(ff_req + 8) = sector;
++    *ff_status = 0xff;
++
++    volatile unsigned char *d0 = ff_desc + 0;
++    volatile unsigned char *d1 = ff_desc + 16;
++    volatile unsigned char *d2 = ff_desc + 32;
++    *(volatile uint64_t *)(d0 + 0) = ff_req_pa;
++    *(volatile uint32_t *)(d0 + 8) = 16;
++    *(volatile uint16_t *)(d0 + 12) = 1; /* NEXT */
++    *(volatile uint16_t *)(d0 + 14) = 1;
++    *(volatile uint64_t *)(d1 + 0) = ff_req_pa + 16;
++    *(volatile uint32_t *)(d1 + 8) = len;
++    *(volatile uint16_t *)(d1 + 12) = 3; /* NEXT|WRITE */
++    *(volatile uint16_t *)(d1 + 14) = 2;
++    *(volatile uint64_t *)(d2 + 0) = ff_status_pa;
++    *(volatile uint32_t *)(d2 + 8) = 1;
++    *(volatile uint16_t *)(d2 + 12) = 2; /* WRITE */
++    *(volatile uint16_t *)(d2 + 14) = 0;
++
++    uint16_t slot = (uint16_t)(ff_avail_idx % ff_qsize);
++    *(volatile uint16_t *)(ff_avail + 4 + (size_t)slot * 2) = 0; /* desc 0 */
++    __sync_synchronize();
++    ff_avail_idx++;
++    *(volatile uint16_t *)(ff_avail + 2) = ff_avail_idx;
++    __sync_synchronize();
++    ff_io_out16(0x10, 0); /* notify queue 0 */
++
++    uint16_t want = ff_avail_idx;
++    int done = 0;
++    for (long spin = 0; spin < 20000000L; spin++) {
++        __sync_synchronize();
++        uint16_t uidx = *(volatile uint16_t *)(ff_used + 2);
++        if (uidx == want) { done = 1; break; }
++        if ((spin & 0xffff) == 0) plat_yield();
++    }
++    int isr = 0;
++    ff_io_in8(0x13, &isr); /* read-to-clear ISR */
++    if (!done) {
++        uint32_t st = 0; int sr = 0;
++        ff_io_in8(0x12, (int *)&st);
++        LOG("[fffs] virtio TIMEOUT sector=%lu nsec=%u used_idx=%u want=%u status=%02x isr=%02x\n",
++            sector, nsec, *(volatile uint16_t *)(ff_used + 2), want, st, isr);
++        return -4;
++    }
++    if (*ff_status != 0) {
++        LOG("[fffs] virtio request error sector=%lu nsec=%u status=%02x\n", sector, nsec, *ff_status);
++        return -5;
++    }
++    return 0;
++}
++
++/* Read arbitrary image bytes through a 4 KiB DMA page (memcpy out). */
++static int ff_disk_read(uint64_t off, void *buf, uint32_t len)
++{
++    unsigned char *p = (unsigned char *)buf;
++    volatile unsigned char *data = ff_req + 16;
++    while (len) {
++        uint64_t sector = off >> 9;
++        uint32_t secoff = (uint32_t)(off & 511);
++        if (secoff == 0 && len >= 512) {
++            uint32_t nsec = len >> 9;
++            if (nsec > 7) nsec = 7;
++            if (ff_virtio_read(sector, nsec)) return -1;
++            uint32_t n = nsec << 9;
++            for (uint32_t i = 0; i < n; i++) p[i] = data[i];
++            p += n; off += n; len -= n;
++        } else {
++            if (ff_virtio_read(sector, 1)) return -1;
++            uint32_t n = 512 - secoff;
++            if (n > len) n = len;
++            for (uint32_t i = 0; i < n; i++) p[i] = data[secoff + i];
++            p += n; off += n; len -= n;
++        }
++    }
++    return 0;
++}
++
++static int ff_load_index(void)
++{
++    struct ff_fs_header h;
++    if (ff_disk_read(0, &h, sizeof(h))) { LOG("[fffs] BLOCKED: cannot read image header\n"); return -1; }
++    char mg[9];
++    for (int i = 0; i < 8; i++) mg[i] = h.magic[i];
++    mg[8] = 0;
++    if (memcmp(h.magic, FF_FS_MAGIC, FF_FS_MAGIC_LEN)) {
++        LOG("[fffs] BLOCKED: bad magic %s\n", mg); return -2;
++    }
++    LOG("[fffs] image header magic=%s version=%u entry_size=%u count=%u flags=%x index_off=%lu data_off=%lu size=%lu\n",
++        mg, h.version, h.entry_size, h.count, h.flags, h.index_offset, h.data_offset, h.image_size);
++    if (h.version != FF_FS_VERSION || h.entry_size != FF_FS_ENTRY_SIZE) {
++        LOG("[fffs] BLOCKED: unsupported version/entry_size\n"); return -3;
++    }
++    if (h.count == 0 || h.count > FF_MAX_ENTRIES) {
++        LOG("[fffs] BLOCKED: count %u outside 1..%d\n", h.count, FF_MAX_ENTRIES); return -4;
++    }
++    if (h.image_size > ff_capacity_sectors * 512ULL) {
++        LOG("[fffs] BLOCKED: header image_size=%lu > disk capacity=%lu\n",
++            h.image_size, ff_capacity_sectors * 512ULL); return -5;
++    }
++    uint32_t isz = h.count * FF_FS_ENTRY_SIZE;
++    if (h.index_offset > h.image_size || isz > h.image_size - h.index_offset) {
++        LOG("[fffs] BLOCKED: index [%lu,+%u) outside image %lu\n", h.index_offset, isz, h.image_size);
++        return -6;
++    }
++    if (ff_disk_read(h.index_offset, ff_index_raw, isz)) {
++        LOG("[fffs] BLOCKED: cannot read index (%u bytes)\n", isz); return -7;
++    }
++    ff_image_bytes = h.image_size;
++    ff_entry_count = 0;
++    uint64_t total = 0;
++    for (uint32_t i = 0; i < h.count; i++) {
++        struct ff_fs_entry *e = (struct ff_fs_entry *)(void *)(ff_index_raw + (size_t)i * FF_FS_ENTRY_SIZE);
++        if (e->type != FF_FS_TYPE_FILE) {
++            LOG("[fffs] warn: entry %u type=%u skipped\n", i, e->type); continue;
++        }
++        int nul = 0;
++        for (uint32_t k = 0; k < FF_FS_PATH_MAX; k++) if (e->path[k] == 0) { nul = 1; break; }
++        if (!nul) { LOG("[fffs] warn: entry %u unterminated path skipped\n", i); continue; }
++        if (e->offset > ff_image_bytes || e->size > ff_image_bytes - e->offset) {
++            LOG("[fffs] warn: entry %u %s bad range off=%lu size=%lu\n", i, e->path, e->offset, e->size);
++            continue;
++        }
++        const char *path = e->path;
++        while (*path == '/') path++;
++        uint64_t plen = strlen(path);
++        if (!plen || plen >= FF_FS_NAME_MAX) {
++            LOG("[fffs] warn: entry %u path len %lu unsupported, skipped\n", i, plen); continue;
++        }
++        if (ff_entry_count >= FF_MAX_ENTRIES) break;
++        struct ffent *fe = &ff_entries[ff_entry_count];
++        fe->off = e->offset;
++        fe->size = e->size;
++        fe->mode = e->mode & 0777u;
++        for (uint64_t k = 0; k <= plen; k++) fe->path[k] = path[k];
++        ff_entry_count++;
++        total += e->size;
++    }
++    LOG("[fffs] index parsed: %d/%u files, %lu payload bytes\n", ff_entry_count, h.count, total);
++    for (int i = 0; i < ff_entry_count && i < 6; i++)
++        LOG("[fffs] entry[%d] %s off=%lu size=%lu mode=%x\n", i, ff_entries[i].path,
++            ff_entries[i].off, ff_entries[i].size, ff_entries[i].mode);
++    return 0;
++}
++
++static int ff_hw_init(void)
++{
++    int dev = -1, fn = -1;
++    uint32_t bar0 = 0;
++    if (ff_pci_find(&dev, &fn, &bar0)) return -1;
++    uint32_t cmd = pci_rd32(dev, fn, 0x04);
++    pci_wr32(dev, fn, 0x04, (cmd & 0xffff0000u) | ((cmd & 0xffffu) | 0x7u)); /* IO|MEM|BME */
++    LOG("[fffs] PCI cmd before=%08x after=%08x\n", cmd, pci_rd32(dev, fn, 0x04));
++    ff_bar_io = bar0 & ~3u;
++    int e = issue_ioport_range(ff_bar_io, ff_bar_io + 0x3f, &ff_ioport_cap, "fffs-virtio-blk");
++    if (e) { LOG("[fffs] BLOCKED: IOPort issue [%x,%x] err=%d\n", ff_bar_io, ff_bar_io + 0x3f, e); return -2; }
++
++    /* reset */
++    ff_io_out8(0x12, 0);
++    int st = -1;
++    for (int i = 0; i < 1000000; i++) {
++        st = -1; ff_io_in8(0x12, &st);
++        if (st == 0) break;
++        if ((i & 0x3fff) == 0) plat_yield();
++    }
++    LOG("[fffs] status after reset=%d (want 0)\n", st);
++    ff_io_out8(0x12, 1); /* ACK */
++    ff_io_out8(0x12, 3); /* ACK|DRIVER */
++
++    uint32_t feat0 = 0, feat1 = 0;
++    ff_io_in32(0x00, &feat0);
++    ff_io_in32(0x04, &feat1);
++    LOG("[fffs] device features lo=%08x hi=%08x (guest offers 0)\n", feat0, feat1);
++    ff_io_out32(0x04, 0); /* guest features */
++
++    ff_io_out16(0x0e, 0); /* queue select 0 */
++    uint32_t qsz = 0;
++    ff_io_in16(0x0c, &qsz);
++    LOG("[fffs] queue0 device size=%u (legacy: read-only)\n", qsz);
++    if (qsz < 2) { LOG("[fffs] BLOCKED: queue size %u\n", qsz); return -3; }
++    /* Legacy QueueNum is device-determined; do NOT try to shrink it:
++     * the ring layout below depends on the real qsize. */
++    ff_qsize = (uint16_t)qsz;
++
++    uint32_t avail_off = (uint32_t)ff_qsize * 16u;
++    uint32_t used_off = (avail_off + 6u + 2u * (uint32_t)ff_qsize + 4095u) & ~4095u;
++    int qpages = (int)(used_off / 4096u) + 1;
++    word qslots[8]; uint64_t qpas[8], qvas[8];
++    if (qpages > 8) { LOG("[fffs] BLOCKED: qsize %u needs %d pages\n", ff_qsize, qpages); return -3; }
++    e = ff_alloc_queue_pages(qpages, qslots, qpas, qvas);
++    if (e) return e;
++    ff_desc_pa = qpas[0];
++    ff_desc = (volatile unsigned char *)(uintptr_t)qvas[0];
++    ff_avail = (volatile unsigned char *)(uintptr_t)(qvas[0] + avail_off);
++    ff_used = (volatile unsigned char *)(uintptr_t)(qvas[0] + used_off);
++    LOG("[fffs] queue qsize=%u pages=%d desc pa=%lx va=%lx avail_off=%u used_off=%u used pa=%lx va=%lx\n",
++        ff_qsize, qpages, qpas[0], qvas[0], avail_off, used_off,
++        qpas[0] + used_off, qvas[0] + used_off);
++    for (int i = 0; i < qpages; i++) ff_zero_page(qvas[i]);
++
++    word sr = 0, ss = 0;
++    e = ff_map_ram_page(FF_REQ_VA, &sr, &ff_req_pa); if (e) return e;
++    e = ff_map_ram_page(FF_STATUS_VA, &ss, &ff_status_pa); if (e) return e;
++    ff_req = (volatile unsigned char *)(uintptr_t)FF_REQ_VA;
++    ff_status = (volatile unsigned char *)(uintptr_t)FF_STATUS_VA;
++    ff_zero_page(FF_REQ_VA);
++    ff_zero_page(FF_STATUS_VA);
++    LOG("[fffs] dma req_pa=%lx status_pa=%lx\n", ff_req_pa, ff_status_pa);
++
++    ff_io_out32(0x08, (uint32_t)(ff_desc_pa >> 12)); /* legacy queue PFN */
++    ff_io_out8(0x12, 7); /* ACK|DRIVER|DRIVER_OK */
++    int st2 = -1; ff_io_in8(0x12, &st2);
++    LOG("[fffs] status after DRIVER_OK=%02x\n", st2);
++
++    uint32_t cap_lo = 0, cap_hi = 0;
++    ff_io_in32(0x14, &cap_lo);
++    ff_io_in32(0x18, &cap_hi);
++    ff_capacity_sectors = ((uint64_t)cap_hi << 32) | cap_lo;
++    LOG("[fffs] capacity sectors=%lu bytes=%lu\n", ff_capacity_sectors, ff_capacity_sectors * 512ULL);
++    if (!ff_capacity_sectors) { LOG("[fffs] BLOCKED: zero capacity\n"); return -4; }
++
++    ff_ready = 1;
++    if (ff_load_index()) { ff_ready = 0; return -5; }
++    LOG("[fffs] READY (legacy virtio-blk, polling, read-only) entries=%d image=%lu bytes\n",
++        ff_entry_count, ff_image_bytes);
++    return 0;
++}
++
++static void ff_probe_boot(void)
++{
++    LOG("[fffs] === probe start (virtio-blk legacy read-only) ===\n");
++    if (!pci_ioport_cap) { LOG("[fffs] BLOCKED: no PCI config IOPort cap\n"); return; }
++    int e = ff_hw_init();
++    if (e) LOG("[fffs] init FAILED err=%d (FF-FS unavailable; guest test will report)\n", e);
++}
++
++/* ---- API used by the syscall core (syscall_core.c) ---- */
++int ff_fs_count(void) { return ff_ready ? ff_entry_count : 0; }
++
++int ff_fs_entry(int i, const char **path_out, uint64_t *size_out, uint32_t *mode_out)
++{
++    if (!ff_ready || i < 0 || i >= ff_entry_count) return -1;
++    if (path_out) *path_out = ff_entries[i].path;
++    if (size_out) *size_out = ff_entries[i].size;
++    if (mode_out) *mode_out = ff_entries[i].mode;
++    return 0;
++}
++
++int ff_fs_pread(uint32_t id, uint64_t off, void *buf, uint32_t len)
++{
++    if (!ff_ready || id >= (uint32_t)ff_entry_count) return -1;
++    struct ffent *e = &ff_entries[id];
++    if (off >= e->size) return 0;
++    uint64_t n = len;
++    if (n > e->size - off) n = e->size - off;
++    if (n == 0) return 0;
++    if (ff_disk_read(e->off + off, buf, (uint32_t)n)) return -1;
++    return (int)n;
++}
++
++int ff_fs_ready(void) { return ff_ready; }
++
+ /* ---------- boot / main loop ---------- */
+ static void *find_bootinfo(uint64_t init_rsp)
+ {
+@@ -1189,6 +2310,10 @@
+             LOG("[boot] serial COM1 ready (IOPort)\n");
+         }
+     }
++    /* PCI config IOPort cap + FF-FS disk (virtio-blk legacy) before core_init,
++       so the file index is registered into the ramfs namespace. */
++    issue_ioport_range(0xcf8, 0xcff, &pci_ioport_cap, "pci-cfg");
++    ff_probe_boot();
+     core_init();
+     /* pin priorities: root dispatcher highest, guests below (reply-cap race) */
+     {
+@@ -1214,14 +2339,15 @@
+         strcpy(envp[0], "PATH=/bin:/sbin:/usr/bin:/usr/sbin");
+         strcpy(envp[1], "HOME=/root");
+         strcpy(envp[2], "TERM=linux");
+-        e = plat_exec(initp, "/init", argv, 1, envp, 3);
++        e = plat_exec(initp, plat_thread_by_tid(initp->pid), "/init", argv, 1, envp, 3);
+         if (e) { LOG("[boot] FATAL load /init err=%d\n", e); for (;;) plat_yield(); }
+     }
+     /* init std fds are set by core_init? No: set here via core helper */
+     extern void core_setup_std_fds(struct proc *p);
+     core_setup_std_fds(initp);
+     {
+-        uint64_t ctx[20]; ctx_from_uregs(&initp->exec_regs, 0, 0, ctx);
++        struct thread *mt = plat_thread_by_tid(initp->pid);
++        uint64_t ctx[20]; ctx_from_uregs(&initp->exec_regs, mt ? mt->fs_base : 0, mt ? mt->gs_base : 0, ctx);
+         e = tcb_write_regs(initp->tcb_cap, 1, ctx, 20);
+         LOG("[disp] started /init pid=%d WriteRegisters err=%d\n", pid, e);
+     }
+@@ -1250,27 +2376,32 @@
+         for (int i = 0; i < 4; i++) mr[i] = regmr[i]; /* fault MR0..3 always in registers (copyMRsFault/setMR); buffer MR0..3 is stale */
+         /* also captured register MRs are in ipc msg (kernel copies) */
+         int pidf = (int)badge;
+-        struct proc *p = find_proc_by_pid(pidf);
+-        if (!p) { LOG("[disp] fault label=%lu len=%lu badge=%lu no proc, ignore\n", label, len, badge); continue; }
++        struct thread *ft = plat_thread_by_tid(pidf);
++        if (!ft) { LOG("[disp] fault label=%lu len=%lu badge=%lu no thread, ignore\n", label, len, badge); continue; }
++        struct proc *p = ft->proc;
+         if (label == 2) { /* UnknownSyscall */
+             struct uregs r;
+             r.rax = mr[0]; r.rbx = mr[1]; r.rcx = mr[2]; r.rdx = mr[3]; r.rsi = mr[4]; r.rdi = mr[5];
+             r.rbp = mr[6]; r.r8 = mr[7]; r.r9 = mr[8]; r.r10 = mr[9]; r.r11 = mr[10];
+             r.r12 = mr[11]; r.r13 = mr[12]; r.r14 = mr[13]; r.r15 = mr[14];
+             r.rip = mr[15]; r.rsp = mr[16]; r.rflags = mr[17];
+-            p->last_regs = r;
+-            { static int _tn; if (_tn < 3000) { _tn++; uint64_t _s[3]; int _sr = gmem_read(p, r.rsp, _s, sizeof(_s)); plat_log("[disp] sc pid=%d nr=%lu rip=%lx rsp=%lx w=%lx stk[0]=%lx stk[1]=%lx stk[2]=%lx\n", p->pid, r.rax, r.rip, r.rsp, mr[18] /* w: seL4 syscall word (int-trap path: 0xC8000000|nr); msg[18] */, _sr==24?_s[0]:0, _sr==24?_s[1]:0, _sr==24?_s[2]:0); } }
++            ft->last_regs = r; p->last_regs = r;
++            { static int _tn; if (_tn < 6000) { _tn++; uint64_t _s[3]; int _sr = gmem_read(p, r.rsp, _s, sizeof(_s)); plat_log("[disp] sc pid=%d tid=%d nr=%lu rip=%lx rsp=%lx w=%lx stk[0]=%lx stk[1]=%lx stk[2]=%lx\n", p->pid, ft->tid, r.rax, r.rip, r.rsp, mr[18] /* w: seL4 syscall word (int-trap path: 0xC8000000|nr); msg[18] */, _sr==24?_s[0]:0, _sr==24?_s[1]:0, _sr==24?_s[2]:0); } }
+             { extern void ring_push(uint64_t nr, uint64_t a1, uint64_t rip, uint64_t rsp); ring_push(r.rax, r.rdi, r.rip, r.rsp); }
+             int action = ACT_RESUME;
+-            long ret = syscall_dispatch(p, &r, &action);
++            long ret = syscall_dispatch(p, ft, &r, &action);
+             if (action == ACT_EXIT) {
+                 p->state = PR_ZOMBIE;
+                 LOG("[disp] pid=%d exited status=%d (linux wait status)\n", p->pid, p->exit_status);
+                 continue; /* no reply */
+             }
++            if (action == ACT_THREAD_EXIT) {
++                LOG("[disp] tid=%d thread exited, pid=%d still has %d live thread(s)\n", ft->tid, p->pid, plat_thread_count_alive(p));
++                continue; /* no reply; TCB stays parked forever */
++            }
+             if (action == ACT_EXEC) {
+-                uint64_t ctx[20]; ctx_from_uregs(&p->exec_regs, p->fs_base, p->gs_base, ctx);
+-                int we = tcb_write_regs(p->tcb_cap, 0, ctx, 20);
++                uint64_t ctx[20]; ctx_from_uregs(&p->exec_regs, ft->fs_base, ft->gs_base, ctx);
++                int we = tcb_write_regs(ft->tcb_cap, 0, ctx, 20);
+                 if (we) LOG("[disp] exec WriteRegisters err=%d pid=%d\n", we, p->pid);
+                 reply0();
+                 continue;
+@@ -1284,14 +2415,37 @@
+                RSP in hardware. So r.rsp here is the true user rsp and is
+                restored verbatim - no scan correction. */
+             nr.rsp = r.rsp;
+-            uint64_t ctx[20]; ctx_from_uregs(&nr, p->fs_base, p->gs_base, ctx);
+-            int we = tcb_write_regs(p->tcb_cap, 0, ctx, 20);
+-            if (we) LOG("[disp] WriteRegisters err=%d pid=%d nr=%lu\n", we, p->pid, r.rax);
++            uint64_t ctx[20]; ctx_from_uregs(&nr, ft->fs_base, ft->gs_base, ctx);
++            int we = tcb_write_regs(ft->tcb_cap, 0, ctx, 20);
++            if (we) LOG("[disp] WriteRegisters err=%d pid=%d tid=%d nr=%lu\n", we, p->pid, ft->tid, r.rax);
+             reply0();
++            /* futex parking: the syscall replied normally, then we suspend
++               the TCB.  No guest ran between the futex word read in the
++               handler and this recheck (dispatcher is the only runnable
++               task here), so a changed word means a wake happened before we
++               parked: resume immediately (closes the lost-wakeup window). */
++            if (ft->futex_blocked) {
++                word out[4];
++                invoke(ft->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out);
++                uint32_t cur = 0;
++                if (gmem_read(p, ft->futex_uaddr, &cur, 4) == 4 && cur != ft->futex_val) {
++                    ft->futex_blocked = 0;
++                    invoke(ft->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
++                } else {
++                    plat_log("[disp] futex park tid=%d uaddr=%lx val=%u\n", ft->tid, (unsigned long)ft->futex_uaddr, (unsigned)ft->futex_val);
++                }
++            }
+         } else if (label == 5) { /* VMFault (tag 5 in this kernel) */
+             uint64_t ip = mr[0], addr = mr[1], prefetch = mr[2];
+-            LOG("[disp] VMFault pid=%d ip=%lx addr=%lx prefetch=%lu fsr=%lx regmr=[%lx %lx %lx %lx] buf=[%lx %lx %lx %lx %lx %lx %lx %lx] exe=%s\n", p->pid, ip, addr, prefetch, mr[3], regmr[0], regmr[1], regmr[2], regmr[3], mr[0], mr[1], mr[2], mr[3], mr[4], mr[5], mr[6], mr[7], p->exe_path);
+-            { uint64_t ctx[20]; int re = tcb_read_regs(p->tcb_cap, ctx, 20);
++            if (vm_is_filemap(p, addr)) {
++                /* file-backed demand: keep the log compact (one page per fault) */
++                int fe = vm_demand_page(p, addr);
++                if (fe == 0) { reply0(); continue; }
++                LOG("[disp] VMFault file-demand FAILED pid=%d ip=%lx addr=%lx err=%d npages=%d\n",
++                    p->pid, ip, addr, fe, p->npages);
++            }
++            LOG("[disp] VMFault pid=%d tid=%d ip=%lx addr=%lx prefetch=%lu fsr=%lx regmr=[%lx %lx %lx %lx] buf=[%lx %lx %lx %lx %lx %lx %lx %lx] exe=%s\n", p->pid, ft->tid, ip, addr, prefetch, mr[3], regmr[0], regmr[1], regmr[2], regmr[3], mr[0], mr[1], mr[2], mr[3], mr[4], mr[5], mr[6], mr[7], p->exe_path);
++            { uint64_t ctx[20]; int re = tcb_read_regs(ft->tcb_cap, ctx, 20);
+               LOG("[disp] VMFault TCBread err=%d rip=%lx rsp=%lx rax=%lx rbx=%lx rcx=%lx rdx=%lx rsi=%lx rdi=%lx rbp=%lx r8=%lx r9=%lx r10=%lx fs=%lx\n", re, ctx[0], ctx[1], ctx[3], ctx[4], ctx[5], ctx[6], ctx[7], ctx[8], ctx[9], ctx[10], ctx[11], ctx[12], ctx[18]);
+               uint64_t stk[16]; if (gmem_read(p, ctx[1], stk, sizeof(stk)) == (int)sizeof(stk)) { for (int si = 0; si < 16; si++) LOG("[disp] stk[%d]=%lx\n", si, stk[si]); }
+               { uint64_t ent[24]; uint64_t base = ctx[11]; if (base && gmem_read(p, base, ent, sizeof(ent)) == (int)sizeof(ent)) { for (int si = 0; si < 24; si++) LOG("[disp] tbl[%d]=%lx\n", si, ent[si]); } }
+@@ -1306,17 +2460,17 @@
+                 LOG("[disp] VMFault CLASSIFY pid=%d ip=%lx addr=%lx class=%s demand_err=%d\n", p->pid, ip, addr, cls, e2);
+                 ring_dump();
+                 LOG("[disp] pid=%d killed by VMFault addr=%lx class=%s\n", p->pid, addr, cls);
+-                p->state = PR_ZOMBIE; p->exit_status = 11 /*SIGSEGV signalled*/;
++                plat_thread_group_exit(p, 11 /*SIGSEGV signalled*/);
+                 continue;
+             }
+         } else if (label == 3) { /* UserException */
+-            LOG("[disp] UserException pid=%d ip=%lx sp=%lx flags=%lx num=%lu code=%lu exe=%s\n",
+-                p->pid, mr[0], mr[1], mr[2], mr[3], mr[4], p->exe_path);
+-            p->state = PR_ZOMBIE; p->exit_status = 11;
++            LOG("[disp] UserException pid=%d tid=%d ip=%lx sp=%lx flags=%lx num=%lu code=%lu exe=%s\n",
++                p->pid, ft->tid, mr[0], mr[1], mr[2], mr[3], mr[4], p->exe_path);
++            plat_thread_group_exit(p, 11);
+             continue;
+         } else {
+-            LOG("[disp] fault label=%lu pid=%d len=%lu mr0=%lx mr1=%lx mr2=%lx mr3=%lx\n", label, p->pid, len, mr[0], mr[1], mr[2], mr[3]);
+-            p->state = PR_ZOMBIE; p->exit_status = 11;
++            LOG("[disp] fault label=%lu pid=%d tid=%d len=%lu mr0=%lx mr1=%lx mr2=%lx mr3=%lx\n", label, p->pid, ft->tid, len, mr[0], mr[1], mr[2], mr[3]);
++            plat_thread_group_exit(p, 11);
+             continue;
+         }
+     }
+diff -ruN w1/src/syscall_core.c fin/src/syscall_core.c
+--- w1/src/syscall_core.c	2026-12-12 11:54:34.252419940 -0300
++++ fin/src/syscall_core.c	2026-12-12 18:06:01.514598594 -0300
+@@ -32,6 +32,8 @@
+ 
+ #include "syscall_names.h"
+ 
++#include "ff_fs.h"
++
+ 
+ 
+ /* errno (Linux x86_64) */
+@@ -214,6 +216,126 @@
+ 
+ 
+ 
++/* FF-FS: files served from the virtio-blk image. The root task parses
++
++ * the image index before core_init(); here we materialize one static
++
++ * ramnode per file so open/stat/lseek/read reuse the normal paths.
++
++ * Regular-file reads are redirected to ff_fs_pread() when ff_id != 0. */
++
++#define FF_NODE_MAX FF_FS_MAX_ENTRIES
++
++static struct ramnode ff_ramnodes[FF_NODE_MAX];
++
++static char ff_ramnode_paths[FF_NODE_MAX][FF_FS_NAME_MAX];
++
++static int ff_ramnode_count;
++
++static int ff_have_path(const char *path)
++
++{
++
++    for (unsigned i = 0; i < ramfs_nodes_count; i++)
++
++        if (!xs_strcmp(ramfs_nodes[i].path, path)) return 1;
++
++    for (int i = 0; i < ff_ramnode_count; i++)
++
++        if (!xs_strcmp(ff_ramnodes[i].path, path)) return 1;
++
++    return 0;
++
++}
++
++static void ff_add_node(const char *path, uint32_t type, uint64_t size,
++
++                        uint32_t mode, uint32_t ff_id)
++
++{
++
++    if (ff_ramnode_count >= FF_NODE_MAX) return;
++
++    struct ramnode *nd = &ff_ramnodes[ff_ramnode_count];
++
++    xs_strncpy(ff_ramnode_paths[ff_ramnode_count], path, FF_FS_NAME_MAX - 1);
++
++    ff_ramnode_paths[ff_ramnode_count][FF_FS_NAME_MAX - 1] = 0;
++
++    nd->path = ff_ramnode_paths[ff_ramnode_count];
++
++    nd->type = type;
++
++    nd->data = 0;                 /* not embedded */
++
++    nd->len = (uint32_t)size;
++
++    nd->target = "";
++
++    nd->maj = nd->minor = 0;
++
++    nd->mode = mode & 0777u;
++
++    nd->ino = 300000 + (uint64_t)ff_ramnode_count;
++
++    nd->ff_id = ff_id;            /* 0 for synthesized dirs */
++
++    ff_ramnode_count++;
++
++}
++
++static void ff_register_nodes(void)
++
++{
++
++    ff_ramnode_count = 0;
++
++    int n = ff_fs_count();
++
++    if (n < 0) n = 0;
++
++    if (n > FF_NODE_MAX) n = FF_NODE_MAX;
++
++    for (int i = 0; i < n; i++) {
++
++        const char *p = 0; uint64_t sz = 0; uint32_t mode = 0;
++
++        if (ff_fs_entry(i, &p, &sz, &mode)) continue;
++
++        if (!p || xs_strlen(p) >= FF_FS_NAME_MAX) continue;
++
++        if (sz > 0xffffffffULL) continue; /* ramnode.len is u32 */
++
++        /* the image carries files only: synthesize missing parent dirs */
++
++        char pfx[FF_FS_NAME_MAX];
++
++        uint64_t plen = xs_strlen(p);
++
++        for (uint64_t k = 1; k < plen && k < FF_FS_NAME_MAX; k++) {
++
++            if (p[k] != '/') continue;
++
++            for (uint64_t j = 0; j < k; j++) pfx[j] = p[j];
++
++            pfx[k] = 0;
++
++            if (!ff_have_path(pfx)) ff_add_node(pfx, NODE_DIR, 0, 0755, 0);
++
++        }
++
++        ff_add_node(p, NODE_FILE, sz, mode, (uint32_t)i + 1); /* 1-based ff id */
++
++    }
++
++    plat_log("[core] ff nodes=%d (disk-backed files + synthesized dirs, no embedded arrays)\n",
++
++             ff_ramnode_count);
++
++}
++
++
++
+ static int node_lookup_raw(const char *path_nolead, const struct ramnode **node_out, struct dynnode **dyn_out)
+ 
+ {
+@@ -222,6 +344,10 @@
+ 
+         if (!xs_strcmp(ramfs_nodes[i].path, path_nolead)) { *node_out = &ramfs_nodes[i]; *dyn_out = 0; return 0; }
+ 
++    for (int i = 0; i < ff_ramnode_count; i++)
++
++        if (!xs_strcmp(ff_ramnodes[i].path, path_nolead)) { *node_out = &ff_ramnodes[i]; *dyn_out = 0; return 0; }
++
+     for (int i = 0; i < MAX_DYN_NODES; i++)
+ 
+         if (dyn_nodes[i].used && !xs_strcmp(dyn_nodes[i].path, path_nolead)) { *node_out = 0; *dyn_out = &dyn_nodes[i]; return 0; }
+@@ -680,6 +806,8 @@
+ 
+     dyn_pool_used = 0;
+ 
++    ff_register_nodes();
++
+     plat_log("[core] ramfs nodes=%u dyn=%d openfiles=%d\n", ramfs_nodes_count, MAX_DYN_NODES, MAX_OPENFILES);
+ 
+ }
+@@ -816,6 +944,30 @@
+ 
+     case FD_REG: {
+ 
++        if (of->node && of->node->ff_id) {
++
++            /* FF-FS disk-backed regular file (no embedded data). */
++
++            uint64_t total = of->node->len;
++
++            if (of->pos >= total) return 0;
++
++            uint64_t avail = total - of->pos;
++
++            uint64_t n = len < avail ? len : avail;
++
++            if (!n) return 0;
++
++            int r = ff_fs_pread(of->node->ff_id - 1, of->pos, buf, (uint32_t)n);
++
++            if (r < 0) { *err_out = -ERR_IO; return -1; }
++
++            of->pos += (uint64_t)r;
++
++            return r;
++
++        }
++
+         const unsigned char *data = node_data_of(of->node, of->dyn);
+ 
+         uint64_t total = node_len_of(of->node, of->dyn);
+@@ -1322,22 +1474,72 @@
+ 
+ }
+ 
+-static long do_exit(struct proc *p, int code, int *action)
++static long do_exit(struct proc *p, struct thread *t, int code, int *action, int group)
+ 
+ {
+ 
+     int status = (code & 0xff) << 8;
+ 
+-    plat_mark_exit(p, status);
++    if (group) {
++
++        plat_log("[disp] pid=%d exit_group(%d) exe=%s\n", p->pid, code, p->exe_path);
++
++        plat_thread_group_exit(p, status);
++
++        *action = ACT_EXIT;
++
++        return 0;
++
++    }
++
++    if (plat_thread_exit(p, t, status)) {
+ 
+-    plat_log("[disp] pid=%d exit_group(%d) exe=%s\n", p->pid, code, p->exe_path);
++        plat_log("[disp] pid=%d exit(%d) last thread exe=%s\n", p->pid, code, p->exe_path);
+ 
+-    *action = ACT_EXIT;
++        *action = ACT_EXIT;
++
++    } else {
++
++        plat_log("[disp] tid=%d exit(%d) thread only, pid=%d keeps running\n", t->tid, code, p->pid);
++
++        *action = ACT_THREAD_EXIT;
++
++    }
+ 
+     return 0;
+ 
+ }
+ 
++/* clone(2)/clone3(2): CLONE_THREAD creates a TCB in the same VSpace,
++ * anything else keeps the fork/process path. */
++static long do_clone(struct proc *p, struct thread *t, struct uregs *r, long nr,
++                     uint64_t flags, uint64_t stack, uint64_t ptid, uint64_t ctid, uint64_t tls)
++{
++    if (flags & 0x00010000ULL /* CLONE_THREAD */) {
++        uint64_t thr_ok = 0x00000100ULL | 0x00000200ULL | 0x00000400ULL | 0x00000800ULL |
++                          0x00010000ULL | 0x00040000ULL | 0x00080000ULL | 0x00100000ULL |
++                          0x00200000ULL | 0x01000000ULL;
++        if (flags & ~thr_ok) {
++            plat_log("[disp] clone-thread flags=%lx unsupported pid=%d -> ENOSYS\n", flags, p->pid);
++            return enosys_ret(p, nr);
++        }
++        if (!(flags & 0x00000100ULL) || !(flags & 0x00000800ULL)) return -ERR_INVAL;
++        int tid = 0;
++        int e = plat_thread_create(p, t, r, flags, stack, ptid, ctid, tls, &tid);
++        if (e) return e;
++        return tid;
++    }
++    uint64_t allowed = 0x000000ffULL | 0x01000000ULL | 0x00200000ULL | 0x00100000ULL | 0x00020000ULL | 0x00080000ULL | 0x00000400ULL | 0x00004000ULL | 0x00008000ULL;
++    if (flags & ~allowed) {
++        plat_log("[disp] clone flags=%lx not supported pid=%d -> ENOSYS\n", flags, p->pid);
++        return enosys_ret(p, nr);
++    }
++    int childpid = 0;
++    int e = plat_fork(p, t, r, flags, stack, ptid, ctid, &childpid);
++    if (e) return e;
++    return childpid;
++}
++
+ static void close_cloexec(struct proc *p)
+ 
+ {
+@@ -1348,9 +1550,311 @@
+ 
+ 
+ 
++/* ================= seccomp: classic BPF sandbox =================
++ * One filter stack per thread (Linux task), copied on fork and on
++ * CLONE_THREAD, evaluated over struct seccomp_data before every syscall.
++ * Programs live in a fixed instruction pool, filter objects in a fixed
++ * table.  Like the kernel, the newest filter runs first and the most
++ * restrictive action across the stack wins (KILL_PROCESS > KILL_THREAD >
++ * TRAP > ERRNO > USER_NOTIF > TRACE > LOG > ALLOW).
++ */
++#define SECCOMP_MAX_INSNS_PER_FILTER 4096
++#define SECCOMP_MAX_INSNS_PER_PATH   32768
++#define SECCOMP_MAX_FILTERS          64
++#define SECCOMP_POOL_INSNS           16384
++
++struct sock_filter { uint16_t code; uint8_t jt, jf; uint32_t k; };
++struct seccomp_filter {
++    struct seccomp_filter *next;   /* older filter */
++    uint16_t len;
++    uint16_t start;                /* index into seccomp_pool */
++    int used;
++};
++struct seccomp_data {
++    int32_t nr;
++    uint32_t arch;
++    uint64_t instruction_pointer;
++    uint64_t args[6];
++};
++#define SECCOMP_AUDIT_ARCH_X86_64 0xc000003eU
++
++/* Linux uapi values */
++#define SECCOMP_SET_MODE_STRICT  0
++#define SECCOMP_SET_MODE_FILTER  1
++#define SECCOMP_GET_ACTION_AVAIL 2
++#define SECCOMP_GET_NOTIF_SIZES  3
++#define SECCOMP_MODE_FILTER      2
++#define SECCOMP_RET_KILL_PROCESS 0x80000000U
++#define SECCOMP_RET_KILL_THREAD  0x00000000U
++#define SECCOMP_RET_TRAP         0x00030000U
++#define SECCOMP_RET_ERRNO        0x00050000U
++#define SECCOMP_RET_USER_NOTIF   0x7fc00000U
++#define SECCOMP_RET_TRACE        0x7ff00000U
++#define SECCOMP_RET_LOG          0x7ffc0000U
++#define SECCOMP_RET_ALLOW        0x7fff0000U
++#define SECCOMP_RET_ACTION_FULL  0xffff0000U
++
++/* classic BPF encodings (subset accepted by seccomp_validate) */
++#define BPF_LD 0x00
++#define BPF_ALU 0x04
++#define BPF_JMP 0x05
++#define BPF_RET 0x06
++#define BPF_MISC 0x07
++#define BPF_W 0x00
++#define BPF_ABS 0x20
++#define BPF_LEN 0x80
++#define BPF_K 0x00
++#define BPF_ADD 0x00
++#define BPF_SUB 0x10
++#define BPF_MUL 0x20
++#define BPF_DIV 0x30
++#define BPF_OR 0x40
++#define BPF_AND 0x50
++#define BPF_LSH 0x60
++#define BPF_RSH 0x70
++#define BPF_NEG 0x80
++#define BPF_MOD 0x90
++#define BPF_XOR 0xa0
++#define BPF_JA 0x00
++#define BPF_JEQ 0x10
++#define BPF_JGT 0x20
++#define BPF_JGE 0x30
++#define BPF_JSET 0x40
++#define BPF_TAX 0x00
++#define BPF_TXA 0x80
++
++static struct sock_filter seccomp_pool[SECCOMP_POOL_INSNS];
++static unsigned char seccomp_pool_used[SECCOMP_POOL_INSNS];
++static struct seccomp_filter seccomp_filters[SECCOMP_MAX_FILTERS];
++
++static int seccomp_pool_alloc(int len)
++{
++    int run = 0;
++    for (int i = 0; i < SECCOMP_POOL_INSNS; i++) {
++        if (seccomp_pool_used[i]) { run = 0; continue; }
++        if (++run == len) {
++            int start = i - len + 1;
++            for (int j = 0; j < len; j++) seccomp_pool_used[start + j] = 1;
++            return start;
++        }
++    }
++    return -1;
++}
++static void seccomp_pool_free(int start, int len)
++{
++    if (start < 0) return;
++    for (int j = 0; j < len && start + j < SECCOMP_POOL_INSNS; j++) seccomp_pool_used[start + j] = 0;
++}
++static struct seccomp_filter *seccomp_filter_alloc(void)
++{
++    for (int i = 0; i < SECCOMP_MAX_FILTERS; i++)
++        if (!seccomp_filters[i].used) { seccomp_filters[i].used = 1; seccomp_filters[i].next = 0; return &seccomp_filters[i]; }
++    return 0;
++}
++void seccomp_thread_free(struct thread *t)
++{
++    if (!t) return;
++    struct seccomp_filter *f = t->seccomp;
++    while (f) {
++        struct seccomp_filter *n = f->next;
++        seccomp_pool_free(f->start, f->len);
++        f->used = 0; f->next = 0;
++        f = n;
++    }
++    t->seccomp = 0;
++}
++/* Kernel-style validation (seccomp_check_filter): every instruction must be a
++ * known op, LD ABS offsets must be 4-aligned and inside seccomp_data, jumps
++ * must land inside the program and the last instruction must be a RET. */
++static int seccomp_validate(const struct sock_filter *ins, int len)
++{
++    if (len < 1 || len > SECCOMP_MAX_INSNS_PER_FILTER) return -1;
++    if (ins[len - 1].code != (BPF_RET | BPF_K)) return -1; /* no RET at end */
++    for (int pc = 0; pc < len; pc++) {
++        uint16_t code = ins[pc].code;
++        uint32_t k = ins[pc].k;
++        switch (code) {
++        case BPF_LD | BPF_W | BPF_ABS:
++            if (k >= sizeof(struct seccomp_data) || (k & 3)) return -1;
++            break;
++        case BPF_LD | BPF_W | BPF_LEN:
++        case BPF_MISC | BPF_TAX:
++        case BPF_MISC | BPF_TXA:
++        case BPF_RET | BPF_K:
++            break;
++        case BPF_ALU | BPF_ADD | BPF_K: case BPF_ALU | BPF_SUB | BPF_K:
++        case BPF_ALU | BPF_MUL | BPF_K: case BPF_ALU | BPF_OR  | BPF_K:
++        case BPF_ALU | BPF_AND | BPF_K: case BPF_ALU | BPF_XOR | BPF_K:
++        case BPF_ALU | BPF_LSH | BPF_K: case BPF_ALU | BPF_RSH | BPF_K:
++            break;
++        case BPF_ALU | BPF_DIV | BPF_K: case BPF_ALU | BPF_MOD | BPF_K:
++            if (k == 0) return -1;   /* kernel rejects constant div/mod by 0 */
++            break;
++        case BPF_ALU | BPF_NEG:
++            break;
++        case BPF_JMP | BPF_JEQ | BPF_K: case BPF_JMP | BPF_JGT | BPF_K:
++        case BPF_JMP | BPF_JGE | BPF_K: case BPF_JMP | BPF_JSET | BPF_K:
++            if (pc + 1 + ins[pc].jt >= len || pc + 1 + ins[pc].jf >= len) return -1;
++            break;
++        case BPF_JMP | BPF_JA:
++            if (pc + 1 + k >= (uint32_t)len) return -1;
++            break;
++        default:
++            return -1;
++        }
++    }
++    return 0;
++}
++static uint32_t seccomp_load32(const void *base, uint32_t off)
++{
++    uint32_t v; xs_memcpy(&v, (const unsigned char *)base + off, 4); return v;
++}
++/* Classic BPF interpreter over seccomp_data.  Returns the RET constant. */
++static uint32_t seccomp_run(const struct sock_filter *ins, int len, const struct seccomp_data *sd)
++{
++    uint32_t A = 0, X = 0;
++    for (int pc = 0; pc < len; pc++) {
++        uint16_t code = ins[pc].code;
++        uint32_t k = ins[pc].k;
++        switch (code) {
++        case BPF_LD | BPF_W | BPF_ABS: A = seccomp_load32(sd, k); break;
++        case BPF_LD | BPF_W | BPF_LEN: A = sizeof(struct seccomp_data); break;
++        case BPF_MISC | BPF_TAX: X = A; break;
++        case BPF_MISC | BPF_TXA: A = X; break;
++        case BPF_ALU | BPF_ADD | BPF_K: A += k; break;
++        case BPF_ALU | BPF_SUB | BPF_K: A -= k; break;
++        case BPF_ALU | BPF_MUL | BPF_K: A *= k; break;
++        case BPF_ALU | BPF_DIV | BPF_K: if (!k) return 0; A /= k; break;
++        case BPF_ALU | BPF_MOD | BPF_K: if (!k) return 0; A %= k; break;
++        case BPF_ALU | BPF_OR  | BPF_K: A |= k; break;
++        case BPF_ALU | BPF_AND | BPF_K: A &= k; break;
++        case BPF_ALU | BPF_XOR | BPF_K: A ^= k; break;
++        case BPF_ALU | BPF_LSH | BPF_K: A = (k < 32) ? (A << k) : 0; break;
++        case BPF_ALU | BPF_RSH | BPF_K: A = (k < 32) ? (A >> k) : 0; break;
++        case BPF_ALU | BPF_NEG: A = (uint32_t)(-(int32_t)A); break;
++        case BPF_JMP | BPF_JA: pc += (int)k; break;
++        case BPF_JMP | BPF_JEQ | BPF_K: pc += (A == k) ? ins[pc].jt : ins[pc].jf; break;
++        case BPF_JMP | BPF_JGT | BPF_K: pc += (A > k) ? ins[pc].jt : ins[pc].jf; break;
++        case BPF_JMP | BPF_JGE | BPF_K: pc += (A >= k) ? ins[pc].jt : ins[pc].jf; break;
++        case BPF_JMP | BPF_JSET | BPF_K: pc += (A & k) ? ins[pc].jt : ins[pc].jf; break;
++        case BPF_RET | BPF_K: return k;
++        default: return 0; /* unreachable after validation; 0 = KILL */
++        }
++    }
++    return 0;
++}
++/* seccomp(SECCOMP_SET_MODE_FILTER,...) / prctl(PR_SET_SECCOMP, FILTER,...) */
++static int seccomp_install(struct proc *p, struct thread *t, uint64_t prog_addr, uint32_t flags)
++{
++    if (!t) return -ERR_INVAL;
++    if (flags) return -ERR_INVAL;   /* TSYNC/LOG/NEW_LISTENER not supported (documented) */
++    if (!t->no_new_privs) return -ERR_ACCES; /* no CAP_SYS_ADMIN in the personality */
++    /* guest struct sock_fprog { u16 len; struct sock_filter *filter; } */
++    unsigned char sfp[16];
++    if (gmem_read(p, prog_addr, sfp, sizeof(sfp)) != (int)sizeof(sfp)) return -ERR_FAULT;
++    uint16_t len; xs_memcpy(&len, sfp, 2);
++    uint64_t fptr; xs_memcpy(&fptr, sfp + 8, 8);
++    if (len < 1 || len > SECCOMP_MAX_INSNS_PER_FILTER) return -ERR_INVAL;
++    int total = 0;
++    for (struct seccomp_filter *f = t->seccomp; f; f = f->next) total += f->len;
++    if (total + len > SECCOMP_MAX_INSNS_PER_PATH) return -ERR_NOMEM;
++    int start = seccomp_pool_alloc(len);
++    if (start < 0) return -ERR_NOMEM;
++    if (gmem_read(p, fptr, &seccomp_pool[start], (uint64_t)len * sizeof(struct sock_filter)) != (int)((uint64_t)len * sizeof(struct sock_filter))) {
++        seccomp_pool_free(start, len);
++        return -ERR_FAULT;
++    }
++    if (seccomp_validate(&seccomp_pool[start], len)) {
++        seccomp_pool_free(start, len);
++        plat_log("[seccomp] pid=%d tid=%d invalid filter len=%u -> EINVAL\n", p->pid, t->tid, len);
++        return -ERR_INVAL;
++    }
++    struct seccomp_filter *nf = seccomp_filter_alloc();
++    if (!nf) { seccomp_pool_free(start, len); return -ERR_NOMEM; }
++    nf->len = len; nf->start = (uint16_t)start; nf->next = t->seccomp;
++    t->seccomp = nf;
++    plat_log("[seccomp] pid=%d tid=%d installed filter len=%u (stack depth %d)\n", p->pid, t->tid, len, total + len);
++    return 0;
++}
++/* Copy the caller's filter stack and no_new_privs into a new thread. */
++int seccomp_inherit(struct thread *parent, struct thread *child)
++{
++    if (!parent || !child) return 0;
++    child->no_new_privs = parent->no_new_privs;
++    struct seccomp_filter **tail = &child->seccomp;
++    for (struct seccomp_filter *f = parent->seccomp; f; f = f->next) {
++        int start = seccomp_pool_alloc(f->len);
++        if (start < 0) { seccomp_thread_free(child); return -ERR_NOMEM; }
++        xs_memcpy(&seccomp_pool[start], &seccomp_pool[f->start], (uint64_t)f->len * sizeof(struct sock_filter));
++        struct seccomp_filter *nf = seccomp_filter_alloc();
++        if (!nf) { seccomp_pool_free(start, f->len); seccomp_thread_free(child); return -ERR_NOMEM; }
++        nf->len = f->len; nf->start = (uint16_t)start;
++        *tail = nf; tail = &nf->next;
++    }
++    return 0;
++}
++/* Apply the thread's filter stack to the syscall in r.
++ * Returns 0 = execute normally, 1 = return *retval, 2 = *action was set. */
++int seccomp_check(struct proc *p, struct thread *t, struct uregs *r, long *retval, int *action)
++{
++    if (!t || !t->seccomp) return 0;
++    struct seccomp_data sd;
++    xs_memset(&sd, 0, sizeof(sd));
++    sd.nr = (int32_t)r->rax;
++    sd.arch = SECCOMP_AUDIT_ARCH_X86_64;
++    sd.instruction_pointer = r->rip;
++    sd.args[0] = r->rdi; sd.args[1] = r->rsi; sd.args[2] = r->rdx;
++    sd.args[3] = r->r10; sd.args[4] = r->r8;  sd.args[5] = r->r9;
++    uint32_t best = SECCOMP_RET_ALLOW;
++    for (struct seccomp_filter *f = t->seccomp; f; f = f->next) {
++        uint32_t cur = seccomp_run(&seccomp_pool[f->start], f->len, &sd);
++        /* ACTION_ONLY as s32: KILL_PROCESS (0x80000000) sorts first */
++        if ((int32_t)(cur & SECCOMP_RET_ACTION_FULL) < (int32_t)(best & SECCOMP_RET_ACTION_FULL)) best = cur;
++    }
++    uint32_t act = best & SECCOMP_RET_ACTION_FULL;
++    uint32_t data = best & 0xffff;
++    switch (act) {
++    case SECCOMP_RET_ALLOW:
++        return 0;
++    case SECCOMP_RET_LOG:
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld LOG (allowed)\n", p->pid, t->tid, (long)sd.nr);
++        return 0;
++    case SECCOMP_RET_ERRNO:
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld ERRNO(%u)\n", p->pid, t->tid, (long)sd.nr, data);
++        *retval = -(long)data;
++        return 1;
++    case SECCOMP_RET_TRACE:
++    case SECCOMP_RET_USER_NOTIF:
++        /* no tracer / no listener: the kernel makes the syscall fail ENOSYS */
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld %s without tracer -> ENOSYS\n", p->pid, t->tid, (long)sd.nr,
++                 act == SECCOMP_RET_TRACE ? "TRACE" : "USER_NOTIF");
++        *retval = -ERR_NOSYS;
++        return 1;
++    case SECCOMP_RET_TRAP:
++        /* SIGSYS with the personality's handler: handler delivery is not
++         * implemented in this personality, so the default fatal action
++         * (terminate + core) is taken and documented. */
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld TRAP -> SIGSYS (handler delivery unsupported, fatal)\n", p->pid, t->tid, (long)sd.nr);
++        { int st; plat_kill_proc(p, 31 /*SIGSYS*/, &st); p->exit_status = (31 & 0x7f) | 0x80; }
++        *action = ACT_EXIT;
++        return 2;
++    case SECCOMP_RET_KILL_THREAD:
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld KILL_THREAD -> SIGSYS\n", p->pid, t->tid, (long)sd.nr);
++        if (plat_thread_exit(p, t, (31 & 0x7f) | 0x80)) *action = ACT_EXIT;
++        else *action = ACT_THREAD_EXIT;
++        return 2;
++    case SECCOMP_RET_KILL_PROCESS:
++    default: /* unknown action: kernel treats it as KILL_PROCESS */
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld KILL_PROCESS -> SIGSYS\n", p->pid, t->tid, (long)sd.nr);
++        { int st; plat_kill_proc(p, 31 /*SIGSYS*/, &st); p->exit_status = (31 & 0x7f) | 0x80; }
++        *action = ACT_EXIT;
++        return 2;
++    }
++}
++
+ /* ---------- main dispatch ---------- */
+ 
+-long syscall_dispatch(struct proc *p, struct uregs *r, int *action)
++long syscall_dispatch(struct proc *p, struct thread *t, struct uregs *r, int *action)
+ 
+ {
+ 
+@@ -1358,6 +1862,11 @@
+ 
+     uint64_t a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, a4 = r->r10, a5 = r->r8, a6 = r->r9;
+ 
++    /* seccomp runs before the syscall is even looked up (as in Linux) */
++    { long sret = 0; int sr = seccomp_check(p, t, r, &sret, action);
++      if (sr == 1) return sret;
++      if (sr == 2) return 0; }
++
+     switch (nr) {
+ 
+     case 0: { /* read */
+@@ -1528,6 +2037,29 @@
+ 
+         int anon = (a4 & 0x20) != 0;
+ 
++        int fd = (int)a5;
++
++        /* FF-FS disk-backed file: register a lazy range; frames are
++           allocated on the first guest fault (file-backed demand). */
++
++        if (!anon && fd >= 0) {
++
++            struct openfile *ofd = fd_get(p, fd);
++
++            if (ofd && ofd->kind == FD_REG && ofd->node && ofd->node->ff_id) {
++
++                uint64_t out = 0;
++
++                int e = vm_mmap_file(p, addr, plen, a4, ofd->node->ff_id - 1, off, &out);
++
++                if (e) return e;
++
++                return (long)out;
++
++            }
++
++        }
++
+         uint64_t use;
+ 
+         if (fixed) {
+@@ -1536,7 +2068,7 @@
+ 
+             use = addr;
+ 
+-            for (uint64_t va = use; va < use + plen; va += 4096) vm_unmap_page(p, va);
++            vm_munmap_range(p, use, use + plen);
+ 
+         } else {
+ 
+@@ -1548,18 +2080,13 @@
+ 
+         }
+ 
+-        int fd = (int)a5;
+-
+         if (anon || fd < 0) {
+ 
+-            int err = 0;
+-
+-            for (uint64_t va = use; va < use + plen; va += 4096) { err = vm_map_page_at(p, va); if (err) break; struct pageent *pe = 0; (void)pe; }
+-
+-            if (err) return -ERR_NOMEM;
+-
+-            /* mark kind via demand: set in registry search in root? kind set by vm_map_page_at=ZERO; ok */
+-
++            /* anonymous: pages are zero-filled on demand (vm_demand_page
++               maps them when the guest faults); avoiding an eager loop
++               keeps frame/cap use proportional to what is touched. */
++            if (plen >= 0x100000)
++                plat_log("[disp] anon mmap pid=%d use=%lx plen=%lx flags=%lx\n", p->pid, use, plen, a4);
+             return (long)use;
+ 
+         }
+@@ -1574,8 +2101,16 @@
+ 
+         if (!data) return -ERR_NODEV;
+ 
++        plat_log("[mmap] pid=%d %s addr=%lx len=%lx off=%lx flags=%lx -> %lx\n", p->pid,
++                 of->node ? of->node->path : (of->dyn ? of->dyn->path : "?"),
++                 addr, plen, off, a4, use);
++
++        int nover = 0;
++
+         for (uint64_t va = use; va < use + plen; va += 4096) {
+ 
++            if (vm_page_exists(p, va)) nover++;
++
+             int err = vm_map_page_at(p, va); if (err) return -ERR_NOMEM;
+ 
+             uint64_t foff = off + (va - use);
+@@ -1588,6 +2123,8 @@
+ 
+         }
+ 
++        if (nover) plat_log("[mmap] pid=%d %s OVERLAP pages=%d\n", p->pid, of->node ? of->node->path : "?", nover);
++
+         return (long)use;
+ 
+     }
+@@ -1606,7 +2143,7 @@
+ 
+         uint64_t len = (a2 + 4095) & PAGE_MASK;
+ 
+-        for (uint64_t va = a1; va < a1 + len; va += 4096) vm_unmap_page(p, va);
++        vm_munmap_range(p, a1, a1 + len);
+ 
+         return 0;
+ 
+@@ -1930,6 +2467,42 @@
+ 
+     }
+ 
++    case 53: { /* socketpair: AF_UNIX approximated as a pipe pair (one-way) */
++
++        int pipe_id = -1;
++
++        for (int i = 0; i < MAX_PIPES; i++) if (!pipes[i].used) { pipe_id = i; break; }
++
++        if (pipe_id < 0) return -ERR_NFILE;
++
++        xs_memset(&pipes[pipe_id], 0, sizeof(pipes[pipe_id]));
++
++        pipes[pipe_id].used = 1; pipes[pipe_id].readers = 2; pipes[pipe_id].writers = 2;
++
++        struct openfile *rr = of_alloc(); struct openfile *ww = of_alloc();
++
++        if (!rr || !ww) { pipes[pipe_id].used = 0; return -ERR_NFILE; }
++
++        rr->kind = FD_PIPE_R; rr->pipe_id = (uint32_t)pipe_id; rr->flags = 0;
++
++        ww->kind = FD_PIPE_W; ww->pipe_id = (uint32_t)pipe_id; ww->flags = 1;
++
++        int fr = fd_install(p, rr, (a2 & 0x80000) != 0);
++
++        int fw = fd_install(p, ww, (a2 & 0x80000) != 0);
++
++        if (fr < 0 || fw < 0) return -ERR_NFILE;
++
++        int sv[2] = { fr, fw };
++
++        if (gmem_write(p, a4, sv, 8) < 0) return -ERR_FAULT;
++
++        log_once(p, "socketpair-pipe", (uint64_t)fr, (uint64_t)fw);
++
++        return 0;
++
++    }
++
+     case 23: case 270: { /* select / pselect6 */
+ 
+         /* args select: nfds, readfds, writefds, exceptfds, timeout */
+@@ -2224,27 +2797,11 @@
+ 
+     case 56: case 57: case 58: { /* clone/fork/vfork */
+ 
+-        uint64_t flags = a1, stack = 0, ptid = 0, ctid = 0;
+-
+-        if (nr == 56) { stack = a2; ptid = a3; ctid = a4; }
++        uint64_t stack = 0, ptid = 0, ctid = 0, tls = 0;
+ 
+-        uint64_t allowed = 0x000000ffULL | 0x01000000ULL | 0x00200000ULL | 0x00100000ULL | 0x00020000ULL | 0x00080000ULL | 0x00000400ULL | 0x00004000ULL | 0x00008000ULL;
++        if (nr == 56) { stack = a2; ptid = a3; ctid = a4; tls = a5; }
+ 
+-        if (flags & ~allowed) {
+-
+-            plat_log("[disp] clone flags=%lx not supported pid=%d -> ENOSYS\n", flags, p->pid);
+-
+-            return enosys_ret(p, nr);
+-
+-        }
+-
+-        int childpid = 0;
+-
+-        int e = plat_fork(p, r, flags, stack, ptid, ctid, &childpid);
+-
+-        if (e) return e;
+-
+-        return childpid;
++        return do_clone(p, t, r, nr, a1, stack, ptid, ctid, tls);
+ 
+     }
+ 
+@@ -2256,23 +2813,21 @@
+ 
+         uint64_t flags = *(uint64_t *)(ca + 0);
+ 
+-        uint64_t stack = *(uint64_t *)(ca + 40) + *(uint64_t *)(ca + 48);
++        uint64_t ctid = *(uint64_t *)(ca + 16), ptid = *(uint64_t *)(ca + 24);
+ 
+-        uint64_t ptid = *(uint64_t *)(ca + 24), ctid = *(uint64_t *)(ca + 16);
++        uint64_t stack = *(uint64_t *)(ca + 40), ssize = *(uint64_t *)(ca + 48);
+ 
+-        if (stack && *(uint64_t *)(ca + 48)) return enosys_ret(p, nr);
++        uint64_t tls = *(uint64_t *)(ca + 56);
+ 
+-        uint64_t allowed = 0x000000ffULL | 0x01000000ULL | 0x00200000ULL | 0x00100000ULL;
++        uint64_t stack_top = stack + ssize;
+ 
+-        if (flags & ~allowed) return enosys_ret(p, nr);
++        if (stack && !ssize) stack_top = stack;
+ 
+-        int childpid = 0;
++        if (flags & 0x00010000ULL) return do_clone(p, t, r, nr, flags, stack_top, ptid, ctid, tls);
+ 
+-        int e = plat_fork(p, r, flags, 0, ptid, ctid, &childpid);
+-
+-        if (e) return e;
++        if (ssize) return enosys_ret(p, nr);
+ 
+-        return childpid;
++        return do_clone(p, t, r, nr, flags, 0, ptid, ctid, 0);
+ 
+     }
+ 
+@@ -2336,7 +2891,7 @@
+ 
+         xs_memset(p->sigacts, 0, sizeof(p->sigacts));
+ 
+-        int e = plat_exec(p, path, argvb, argc, envpb, envc);
++        int e = plat_exec(p, t, path, argvb, argc, envpb, envc);
+ 
+         if (e) return e;
+ 
+@@ -2350,9 +2905,9 @@
+ 
+     }
+ 
+-    case 60: return do_exit(p, (int)a1, action);
++    case 60: return do_exit(p, t, (int)a1, action, 0);
+ 
+-    case 231: return do_exit(p, (int)a1, action);
++    case 231: return do_exit(p, t, (int)a1, action, 1);
+ 
+     case 61: { /* wait4 */
+ 
+@@ -2394,6 +2949,9 @@
+ 
+         if (nr == 234) tpid = (int)a2;
+ 
++        /* tgkill targets a tid: map it to its owning process */
++        { struct thread *tt = plat_thread_by_tid(tpid); if (tt) tpid = tt->proc->pid; }
++
+         if (sig == 0) {
+ 
+             if (tpid == 0 || tpid == p->pid) return 0;
+@@ -3278,7 +3836,34 @@
+ 
+         }
+ 
+-        if (opt == 4 || opt == 2 || opt == 1 || opt == 38 || opt == 41 || opt == 50 || opt == 51) return 0;
++        if (opt == 4 || opt == 1 || opt == 41 || opt == 50 || opt == 51) return 0;
++
++        if (opt == 2) { if (a2) { uint32_t z = 0; gmem_write(p, a2, &z, 4); } return 0; } /* PR_GET_PDEATHSIG */
++
++        if (opt == 22) { /* PR_SET_SECCOMP */
++            if (a2 == 2 /* SECCOMP_MODE_FILTER */) return seccomp_install(p, t, a3, 0);
++            return -ERR_INVAL; /* SECCOMP_MODE_STRICT not implemented */
++        }
++        if (opt == 38) { /* PR_SET_NO_NEW_PRIVS: one-way, arg must be 1 */
++            if (a2 != 1) return -ERR_INVAL;
++            t->no_new_privs = 1;
++            return 0;
++        }
++        if (opt == 39) { if (a2) { uint32_t v = (uint32_t)t->no_new_privs; if (gmem_write(p, a2, &v, 4) < 0) return -ERR_FAULT; } return 0; } /* PR_GET_NO_NEW_PRIVS */
++
++        if (opt == 21 || opt == 24 || opt == 26 || opt == 29 || opt == 31 || opt == 32) return 0; /* SET_* no-ops: KEEPCAPS, CAPBSET_DROP, TSC, TIMERSLACK, SECUREBITS */
++
++        if (opt == 23) return 1; /* PR_CAPBSET_READ: report cap present */
++
++        if (opt == 27) { if (a2) { uint32_t z = 0; gmem_write(p, a2, &z, 4); } return 0; } /* PR_GET_TSC */
++
++        if (opt == 30) return 50000; /* PR_GET_TIMERSLACK */
++
++        if (opt == 36) return 0; /* PR_SET_CHILD_SUBREAPER */
++        if (opt == 37) { if (a2) { uint32_t z = 0; gmem_write(p, a2, &z, 4); } return 0; } /* PR_GET_CHILD_SUBREAPER */
++        if (opt == 45) { if (a2) { uint32_t z = 0; gmem_write(p, a2, &z, 4); } return 0; } /* PR_GET_SPECULATION_CTRL */
++        if (opt == 46 || opt == 47 || opt == 48 || opt == 52 || opt == 53) return 0;
++        if (opt == 0x53564d41ULL) return 0; /* PR_SET_VMA (anon name) */
+ 
+         log_once(p, "prctl-other", opt, a2);
+ 
+@@ -3290,13 +3875,15 @@
+ 
+         uint64_t code = a1;
+ 
+-        if (code == 0x1002) { p->fs_base = a2; return 0; } /* ARCH_SET_FS */
++        if (code == 0x1002) { t->fs_base = a2; p->fs_base = a2; return 0; } /* ARCH_SET_FS */
++
++        if (code == 0x1003) { uint64_t v = t->fs_base; if (gmem_write(p, a2, &v, 8) < 0) return -ERR_FAULT; return 0; }
+ 
+-        if (code == 0x1003) { if (gmem_write(p, a2, &p->fs_base, 8) < 0) return -ERR_FAULT; return 0; }
++        if (code == 0x1004) { t->gs_base = a2; p->gs_base = a2; return 0; }
+ 
+-        if (code == 0x1004) { p->gs_base = a2; return 0; }
++        if (code == 0x1005) { uint64_t v = t->gs_base; if (gmem_write(p, a2, &v, 8) < 0) return -ERR_FAULT; return 0; }
+ 
+-        if (code == 0x1005) { if (gmem_write(p, a2, &p->gs_base, 8) < 0) return -ERR_FAULT; return 0; }
++        if (code == 0x1012) return 0; /* ARCH_SET_CPUID (accepted, no-op) */
+ 
+         return -ERR_INVAL;
+ 
+@@ -3358,7 +3945,7 @@
+ 
+     }
+ 
+-    case 186: return p->pid; /* gettid */
++    case 186: return t->tid; /* gettid */
+ 
+     case 187: return 0; /* readahead */
+ 
+@@ -3384,15 +3971,39 @@
+ 
+             if (gmem_read(p, uaddr, &cur, 4) != 4) return -ERR_FAULT;
+ 
++            { static int nfw[MAX_PROC]; int pi = p->pid & (MAX_PROC-1);
++              if (nfw[pi] < 8) { nfw[pi]++;
++                uint64_t own = 0; gmem_read(p, uaddr + 8, &own, 8);
++                unsigned char dbg[64]; xs_memset(dbg, 0, sizeof(dbg));
++                gmem_read(p, uaddr - 16, dbg, sizeof(dbg));
++                plat_log("[futex] pid=%d uaddr=%lx cur=%x val=%x op=%x owner=%lx fs=%lx\n",
++                         p->pid, uaddr, cur, val, op, own, p->fs_base);
++                plat_log("[futex] dump %lx:", uaddr - 16);
++                for (int di = 0; di < 64; di++) plat_log(" %02x", dbg[di]);
++                plat_log("\n"); } }
++
+             if (cur != val) return -ERR_AGAIN;
+ 
+-            plat_yield();
++            /* no other thread could ever wake us: report spurious EAGAIN */
++            if (plat_thread_count_alive(p) <= 1) return -ERR_AGAIN;
+ 
+-            return -ERR_INTR;
++            /* Park: root_main replies normally and then suspends this TCB.
++               A FUTEX_WAKE (or clear_child_tid) resumes it; the syscall
++               returns 0, a legal spurious wakeup.  Timeouts are not
++               implemented (documented limitation). */
++            t->futex_blocked = 1; t->futex_uaddr = uaddr; t->futex_val = val;
++
++            return 0;
+ 
+         }
+ 
+-        if (op == 1 || op == 10) return 0; /* WAKE */
++        if (op == 1 || op == 10) { /* WAKE / WAKE_BITSET */
++
++            int n = plat_futex_wake(uaddr, op == 10 ? (1 << 20) : (int)a3);
++
++            return n;
++
++        }
+ 
+         if (op == 2 || op == 11) return 0; /* FD */
+ 
+@@ -3554,11 +4165,11 @@
+ 
+     case 218: { /* set_tid_address */ 
+ 
+-        p->tid_addr = a1;
++        t->tid_addr = a1;
+ 
+-        if (a1) { uint32_t v = (uint32_t)p->pid; gmem_write(p, a1, &v, 4); }
++        if (a1) { uint32_t v = (uint32_t)t->tid; gmem_write(p, a1, &v, 4); }
+ 
+-        return p->pid;
++        return t->tid;
+ 
+     }
+ 
+@@ -3774,6 +4385,38 @@
+ 
+     }
+ 
++    case 317: { /* seccomp */
++
++        uint64_t op = a1;
++        uint32_t flags = (uint32_t)a2;
++
++        if (op == SECCOMP_SET_MODE_FILTER) return seccomp_install(p, t, a3, flags);
++
++        if (op == SECCOMP_GET_ACTION_AVAIL) {
++            if (flags) return -ERR_INVAL;
++            uint32_t act;
++            if (gmem_read(p, a3, &act, 4) != 4) return -ERR_FAULT;
++            switch (act & SECCOMP_RET_ACTION_FULL) {
++            case SECCOMP_RET_KILL_PROCESS: case SECCOMP_RET_KILL_THREAD:
++            case SECCOMP_RET_TRAP: case SECCOMP_RET_ERRNO:
++            case SECCOMP_RET_USER_NOTIF: case SECCOMP_RET_TRACE:
++            case SECCOMP_RET_LOG: case SECCOMP_RET_ALLOW:
++                return 0;
++            }
++            return -ERR_NOSUP;
++        }
++
++        if (op == SECCOMP_GET_NOTIF_SIZES) { /* notif=80 resp=24 data=64 */
++            if (flags) return -ERR_INVAL;
++            unsigned char sz[6] = { 80, 0, 24, 0, 64, 0 };
++            if (gmem_write(p, a3, sz, 6) < 0) return -ERR_FAULT;
++            return 0;
++        }
++
++        return -ERR_INVAL;
++
++    }
++
+     case 318: { /* getrandom */
+ 
+         uint64_t len = a2;
+diff -ruN w1/src/syscall_core.h fin/src/syscall_core.h
+--- w1/src/syscall_core.h	2026-12-12 11:54:34.252580699 -0300
++++ fin/src/syscall_core.h	2026-12-12 19:27:15.864545233 -0300
+@@ -8,17 +8,32 @@
+ #include <stdint.h>
+ #include <stddef.h>
+ 
+-#define MAX_PROC   12
++#define MAX_PROC   8
++#define MAX_THREADS 48
+ #define MAX_FD     64
+-#define MAX_PAGES  8192
++/* File-backed mmap keeps one registry entry per *resident* guest page;
++   the real cap is the root CNode free-slot budget (~4k), so this is
++   headroom, not a working-set target. 24 B/entry: 393 KiB per proc. */
++#define MAX_PAGES  4096
+ #define PAGE_SIZE  4096ULL
+ #define PAGE_MASK  (~(PAGE_SIZE - 1))
++#define LARGE_PAGE_SIZE (2ULL * 1024 * 1024)
+ #define WINDOW_VA 0x8000100000ULL /* PML4 idx1: root image PDPT occupies idx0 */
++/* 2 MiB-aligned scratch window in root vspace for LargePage frames
++   (filling from disk, copying, demoting). PML4 idx1, disjoint from
++   WINDOW_VA and from the FF-FS DMA window at 0x9500000000. */
++#define LARGE_WINDOW_VA 0x9400000000ULL
+ #define IPC_VA    0x60000000ULL
+ #define STACK_TOP 0x28000000ULL
+ #define STACK_LIMIT_BOTTOM (STACK_TOP - 8ULL * 1024 * 1024)
++/* Firefox closure: libxul.so alone is 184 MiB of VA; ld.so reserves the
++   whole span of each ET_DYN before mapping segments, so the region must
++   hold the full 370 MiB closure (plus alignment). 1 GiB from 0x30000000
++   avoids the fixed stack (ends 0x28000000) and dyn arena (<0x20000000);
++   it lives in the guest address space, not the root vspace. */
+ #define MMAP_REGION_LOW  0x30000000ULL
+-#define MMAP_REGION_HIGH 0x38000000ULL
++#define MMAP_REGION_HIGH 0x70000000ULL
++#define MAX_FILEMAPS 1024
+ 
+ enum node_type { NODE_DIR = 0, NODE_FILE = 1, NODE_SYMLINK = 2, NODE_DEV = 3 };
+ enum fd_kind { FD_NONE = 0, FD_REG, FD_DIR, FD_SYMLINK, FD_SERIAL_IN, FD_SERIAL_OUT,
+@@ -33,6 +48,7 @@
+     uint32_t maj, minor;
+     uint32_t mode;             /* permission bits only */
+     uint64_t ino;
++    uint32_t ff_id;            /* 0 = not FF-FS; else FF entry index + 1 */
+ };
+ 
+ #define MAX_DYN_NODES 96
+@@ -80,10 +96,22 @@
+     uint32_t frame_cap; /* root CSpace slot of frame */
+     uint32_t kind;      /* PG_* below */
+     uint32_t mapped;    /* currently mapped in guest vspace */
++    uint32_t span;      /* pages covered by this frame: 1 (Page) or 512 (LargePage) */
+ };
+-enum { PG_FREE = 0, PG_ELF = 1, PG_STACK = 2, PG_HEAP = 3, PG_MMAP = 4, PG_IPC = 5, PG_ZERO = 6 };
++enum { PG_FREE = 0, PG_ELF = 1, PG_STACK = 2, PG_HEAP = 3, PG_MMAP = 4, PG_IPC = 5, PG_ZERO = 6, PG_FILE = 7 };
+ 
+-#define MAX_PTCACHE 256
++/* File-backed mmap range: [start,end) guest VA backed by FF-FS file ff_id
++ * at image offset file_off + (va - start). Ranges are mutually disjoint
++ * (a new mapping trims/splits older ones); pages are faulted in on demand
++ * so ld.so can reserve 184 MiB for libxul without materializing it. */
++struct filemap {
++    uint64_t start, end;
++    uint64_t file_off;
++    uint32_t ff_id;      /* 0-based FF entry */
++    uint32_t flags;      /* mmap flags (for logging) */
++};
++
++#define MAX_PTCACHE 512
+ struct ptcache {
+     uint64_t key;       /* level*2^40 | index fields packed: see vm code */
+     uint32_t cap;
+@@ -108,6 +136,9 @@
+     int nptcache;
+     struct pageent pages[MAX_PAGES];
+     int npages;
++    uint16_t page_age[MAX_PAGES]; /* LRU age for file-backed eviction */
++    struct filemap filemaps[MAX_FILEMAPS];
++    int nfilemaps;
+     /* address space layout */
+     uint64_t brk_base, brk_cur;
+     uint64_t mmap_cursor;
+@@ -138,7 +169,50 @@
+ } proc_t;
+ 
+ enum { PR_FREE = 0, PR_RUNNABLE = 1, PR_ZOMBIE = 2, PR_DEAD = 3 };
+-enum act { ACT_RESUME = 0, ACT_EXIT = 1, ACT_EXEC = 2 };
++enum act { ACT_RESUME = 0, ACT_EXIT = 1, ACT_EXEC = 2, ACT_THREAD_EXIT = 3 };
++
++/* One Linux thread = one seL4 TCB in the address space of its process.
++ * Threads share struct proc (VSpace, page registry, fd table, brk, mmap
++ * cursor, signals) but keep their own TCB, FS/GS base, clear_child_tid
++ * and saved register context.  The fault endpoint badge carries the tid,
++ * so the dispatcher can resolve the faulting thread.  The "main" thread
++ * keeps the historical tid == pid. */
++struct seccomp_filter;   /* syscall_core.c: installed cBPF programs */
++struct thread {
++    int used;
++    int tid;
++    int state;
++    struct proc *proc;
++    uint32_t tcb_cap;      /* root CSpace slot */
++    uint32_t ep_slot;      /* badged fault-ep slot in proc->cnode */
++    uint64_t fs_base, gs_base;
++    uint64_t tid_addr;     /* set_tid_address / clone CLONE_CHILD_CLEARTID */
++    struct uregs last_regs;
++    int is_main;
++    /* futex parking: the TCB is suspended (never resumed) until a matching
++     * FUTEX_WAKE; no reply cap is held across waits. */
++    int futex_blocked;
++    uint32_t futex_val;
++    uint64_t futex_uaddr;
++    /* seccomp: filters newest-first (Linux keeps one stack per thread,
++     * copied on fork/CLONE_THREAD); no_new_privs gates installation. */
++    struct seccomp_filter *seccomp;
++    int no_new_privs;
++};
++extern struct thread threads[MAX_THREADS];
++struct thread *plat_thread_by_tid(int tid);
++/* futex parking helpers (root_main.c): wake returns #threads resumed */
++int  plat_futex_wake(uint64_t uaddr, int nr_wake);
++int  plat_thread_count_alive(struct proc *p);
++int  plat_thread_exit(struct proc *p, struct thread *t, int status);
++void plat_thread_group_exit(struct proc *p, int status);
++/* seccomp helpers (syscall_core.c): inherit copies the caller's filter
++ * stack + no_new_privs into a new thread; free releases it; check applies
++ * the stack to a syscall (returns 0 = proceed, 1 = return *retval,
++ * 2 = *action set by a fatal action). */
++int  seccomp_inherit(struct thread *parent, struct thread *child);
++void seccomp_thread_free(struct thread *t);
++int  seccomp_check(struct proc *p, struct thread *t, struct uregs *r, long *retval, int *action);
+ 
+ /* ---- platform hooks implemented in root_main.c ---- */
+ void plat_log(const char *fmt, ...);
+@@ -147,6 +221,11 @@
+ uint64_t gmem_read_str(struct proc *p, uint64_t addr, char *buf, uint64_t maxlen); /* len or (uint64_t)-1 */
+ int  vm_map_zero_page(struct proc *p, uint64_t va_page);
+ int  vm_map_page_at(struct proc *p, uint64_t va_page);              /* alloc zero frame, map */
++int  vm_mmap_file(struct proc *p, uint64_t addr, uint64_t plen, uint32_t flags,
++                  uint32_t ff_id, uint64_t off, uint64_t *out);
++void vm_munmap_range(struct proc *p, uint64_t start, uint64_t end);
++int  vm_is_filemap(struct proc *p, uint64_t va);
++void vm_filemaps_clear(struct proc *p);
+ int  vm_unmap_page(struct proc *p, uint64_t va_page);
+ int  vm_page_exists(struct proc *p, uint64_t va_page);
+ int  vm_copy_page(struct proc *dst, uint64_t dva, struct proc *src, uint64_t sva); /* alloc+copy */
+@@ -155,9 +234,18 @@
+ int  plat_serial_read_byte_blocking(void);  /* blocks polling UART */
+ int  plat_serial_data_ready(void);
+ void plat_yield(void);
+-int  plat_fork(struct proc *parent, struct uregs *regs, uint64_t clone_flags,
+-               uint64_t child_stack, uint64_t ptid_ptr, uint64_t ctid_ptr, int *child_pid_out);
+-int  plat_exec(struct proc *p, const char *path,
++int  plat_fork(struct proc *parent, struct thread *pt, struct uregs *regs,
++               uint64_t clone_flags, uint64_t child_stack, uint64_t ptid_ptr,
++               uint64_t ctid_ptr, int *child_pid_out);
++/* Create a new TCB in p's VSpace (CLONE_THREAD).  child_stack_top is the
++ * initial RSP (clone3 stack+stack_size); regs are the caller's fault
++ * registers (child resumes at rip+2 with rax=0).  tls is applied when
++ * CLONE_SETTLS is present. */
++int  plat_thread_create(struct proc *p, struct thread *pt, struct uregs *regs,
++                        uint64_t clone_flags, uint64_t child_stack_top,
++                        uint64_t ptid_ptr, uint64_t ctid_ptr, uint64_t tls,
++                        int *tid_out);
++int  plat_exec(struct proc *p, struct thread *t, const char *path,
+                char argv[][256], int argc, char envp[][256], int envc);
+ /* implemented in syscall_core.c */
+ int  core_resolve_file(struct proc *p, const char *path, int follow,
+@@ -169,7 +257,7 @@
+ extern uint64_t plat_tick_ms;
+ 
+ /* ---- core entry ---- */
+-long syscall_dispatch(struct proc *p, struct uregs *regs, int *action);
++long syscall_dispatch(struct proc *p, struct thread *t, struct uregs *regs, int *action);
+ void core_init(void);
+ void enosys_dump(void);
+ extern struct dynnode dyn_nodes[MAX_DYN_NODES];

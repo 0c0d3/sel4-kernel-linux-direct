@@ -1,0 +1,609 @@
+diff -ruN a/src/root_main.c b/src/root_main.c
+--- a/src/root_main.c	2026-12-14 23:04:40.467054388 -0300
++++ b/src/root_main.c	2026-12-15 01:08:37.692978423 -0300
+@@ -268,73 +268,154 @@
+     return 0;
+ }
+ static void slot_free(word s) { if (slot_free_n < MAX_FREE_SLOTS) slot_free_stack[slot_free_n++] = s; }
++static void ut_release(word slot); /* ff-untyped: defined with the untyped allocator */
+ /* invoke CNode_Delete on root cnode: service=rootcnode, MRs=[index,depth] */
+ static int delete_cap(word slot)
+ {
+     word mrs[2]; mrs[0] = slot; mrs[1] = 64; /* capDepth for root cspace paths */
+     int e = invoke(ROOT_CNODE_CAP, 18, mrs, 2, 0, 0, 0);
+-    if (e == 0) slot_free(slot);
++    if (e == 0) { slot_free(slot); ut_release(slot); }
+     return e;
+ }
+ 
+ void plat_log(const char *fmt, ...);
+ /* ---------- untyped allocator ---------- */
+-struct utstate { word cap; uint64_t offset; uint32_t size_bits; int is_device; uint8_t exhausted; };
++struct utstate { word cap; uint64_t offset; uint32_t size_bits; int is_device; uint8_t exhausted; uint32_t children; };
+ static struct utstate uts[230];
+ static int nuts;
++/* ff-untyped: which untyped (and object size) every root-CSpace slot came
++ * from.  delete_cap() credits the object back, so a fully torn-down untyped
++ * resets its watermark exactly like the kernel does when it has no children.
++ * 8192 entries * 4 B = 32 KiB of BSS. */
++struct slotown { uint16_t u; uint8_t sb; uint8_t pad; };
++static struct slotown slot_owner[8192];
++static void untyped_report(const char *tag);
++static void ut_release(word slot)
++{
++    if (slot >= 8192) return;
++    struct slotown *o = &slot_owner[slot];
++    if (!o->u) return;
++    int i = (int)o->u - 1;
++    o->u = 0;
++    if (i < nuts && uts[i].children) uts[i].children--;
++    if (i < nuts && uts[i].children == 0) {
++        /* the kernel resets capFreeIndex once an untyped has no live children:
++         * mirror that so the whole region becomes usable again. */
++        uts[i].offset = 0; uts[i].exhausted = 0;
++    }
++}
++/* Direct-retype sites (swap arena, page arena, DMA window) bypass
++ * alloc_object: charge their caps to the untyped so the model stays exact. */
++static void ut_charge(int i, word first, word count)
++{
++    if (i < 0 || i >= nuts) return;
++    uts[i].children += count;
++    for (word k = 0; k < count; k++) {
++        word s = first + k;
++        if (s < 8192) { slot_owner[s].u = (uint16_t)(i + 1); slot_owner[s].sb = (uint8_t)uts[i].size_bits; }
++    }
++}
+ /* Retype semantics (kernel src/object/untyped.c):
+  *   MR0=newType MR1=userObjSize MR2=nodeIndex MR3=nodeDepth
+  *   MR4=nodeOffset(slot within dest CNode) MR5=nodeWindow(num objects)
+  *   transfer cap[0] = destination CNode cap; nodeDepth==0 => dest is that
+  *   cap itself. Untyped allocation offset is tracked by the kernel in the
+  *   untyped cap (capFreeIndex, reset to 0 when it has no children); our
+- *   uts[].offset mirrors it only to pick a big-enough untyped. */
++ *   uts[].offset mirrors it only to pick a big-enough untyped.
++ *
++ * ff-untyped: the selection is BEST-FIT (smallest resulting hole) instead
++ * of first-fit in address order.  First-fit poured every 4 KiB page, TCB and
++ * page table into the first untyped (1 MiB, then 2 MiB, ...) so small,
++ * long-lived objects were interleaved with the big regions and the kernel's
++ * per-untyped watermark could not reset: a single live child pins the whole
++ * untyped.  Best-fit keeps small requests in small untypeds (whose children
++ * die together and whose watermark resets) and leaves the multi-MiB
++ * untypeds contiguous for LargePages. */
+ static int alloc_object(word type, word size_bits, word *slot_out)
+ {
+     uint64_t need = 1ULL << size_bits;
+-    for (int pass = 0; pass < 2; pass++) {
++    int reset_done = 0;
++    for (int tries = 0; tries < nuts + 4; tries++) {
++        int best = -1; uint64_t best_slack = ~0ULL;
+         for (int i = 0; i < nuts; i++) {
+             if (uts[i].is_device || uts[i].exhausted) continue;
+             uint64_t total = 1ULL << uts[i].size_bits;
+             uint64_t off = (uts[i].offset + need - 1) & ~(need - 1);
+             if (off + need > total) { uts[i].exhausted = 1; continue; }
+-            word slot = slot_alloc();
+-            if (!slot) { static int n_noslot; if ((n_noslot++ & 255) == 0) plat_log("[disp] alloc_object NO-SLOT type=%lu sizebits=%lu cursor=%lu free_n=%d (n=%d)\n", type, size_bits, slot_cursor, slot_free_n, n_noslot); return -100; }
+-            word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
+-            word rootc = ROOT_CNODE_CAP;
+-            int e = invoke(uts[i].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
+-            if (e == 0) { uts[i].offset = off + need; *slot_out = slot; return 0; }
+-            if (e == 10 /*seL4_NotEnoughMemory*/ && uts[i].offset != 0) {
+-                /* kernel may have reset watermark (no children): resync and retry once */
+-                uts[i].offset = 0;
+-                e = invoke(uts[i].cap, 1, mrs, 6, &rootc, 1, 0);
+-                if (e == 0) { uts[i].offset = need; *slot_out = slot; return 0; }
++            uint64_t slack = total - off - need;
++            if (slack < best_slack) { best_slack = slack; best = i; }
++        }
++        if (best < 0) {
++            if (reset_done) break;
++            /* second chance: children of an exhausted untyped may have been
++             * freed since (watermark reset by the kernel). */
++            reset_done = 1; int any = 0;
++            for (int i = 0; i < nuts; i++) if (uts[i].exhausted) { uts[i].exhausted = 0; any = 1; }
++            if (!any) break;
++            continue;
++        }
++        uint64_t total = 1ULL << uts[best].size_bits;
++        uint64_t off = (uts[best].offset + need - 1) & ~(need - 1);
++        word slot = slot_alloc();
++        if (!slot) { static int n_noslot; if ((n_noslot++ & 255) == 0) plat_log("[disp] alloc_object NO-SLOT type=%lu sizebits=%lu cursor=%lu free_n=%d (n=%d)\n", type, size_bits, slot_cursor, slot_free_n, n_noslot); return -100; }
++        word mrs[6] = { type, size_bits, 0 /*nodeIndex unused(depth0)*/, 0 /*nodeDepth=0: dest=root cap*/, slot /*nodeOffset*/, 1 /*nodeWindow*/ };
++        word rootc = ROOT_CNODE_CAP;
++        int e = invoke(uts[best].cap, 1 /*Retype*/, mrs, 6, &rootc, 1, 0);
++        if (e == 0) {
++            uts[best].offset = off + need; uts[best].children++;
++            if (slot < 8192) { slot_owner[slot].u = (uint16_t)(best + 1); slot_owner[slot].sb = (uint8_t)uts[best].size_bits; }
++            *slot_out = slot; return 0;
++        }
++        if (e == 10 /*seL4_NotEnoughMemory*/ && uts[best].offset != 0) {
++            /* the kernel watermark may have been reset (no children): retry
++             * from zero and resync the mirror on success. */
++            uts[best].offset = 0;
++            e = invoke(uts[best].cap, 1, mrs, 6, &rootc, 1, 0);
++            if (e == 0) {
++                uts[best].offset = need; uts[best].children++;
++                if (slot < 8192) { slot_owner[slot].u = (uint16_t)(best + 1); slot_owner[slot].sb = (uint8_t)uts[best].size_bits; }
++                *slot_out = slot; return 0;
+             }
+-            slot_free(slot);
+-            uts[i].exhausted = 1;   /* full (children alive): don't retry every alloc */
+         }
+-        /* second chance: children of an exhausted untyped may have been freed */
+-        int any = 0;
+-        for (int i = 0; i < nuts; i++) if (uts[i].exhausted) { uts[i].exhausted = 0; any = 1; }
+-        if (!any) break;
++        slot_free(slot);
++        uts[best].exhausted = 1;   /* full (children alive): don't retry every alloc */
++        (void)total;
+     }
+     plat_log("[disp] alloc_object FAILED type=%lu sizebits=%lu slots_used_cursor=%lu free_n=%d\n", type, size_bits, slot_cursor, slot_free_n);
+-    /* ff-connect: untyped census -- distinguishes "really out of RAM" from
++    /* ff-untyped: census -- distinguishes "really out of RAM" from
+        "RAM behind a live child (watermark cannot be reset)". */
+-    { uint64_t tot = 0, fre = 0; int nex = 0, shown = 0;
+-      for (int i = 0; i < nuts; i++) {
+-          if (uts[i].is_device) continue;
+-          uint64_t total = 1ULL << uts[i].size_bits;
+-          tot += total;
+-          if (uts[i].exhausted) nex++; else fre += (total > uts[i].offset) ? total - uts[i].offset : 0;
+-          if (shown < 10 && !uts[i].exhausted && total > uts[i].offset) {
+-              plat_log("[disp]   untyped slot=%d bits=%u off=%lu free~%lu\n", i, (unsigned)uts[i].size_bits, (unsigned long)uts[i].offset, (unsigned long)(total - uts[i].offset));
+-              shown++;
+-          }
+-      }
+-      plat_log("[disp] untyped census total~%lu MiB free~%lu MiB exhausted=%d of %d\n", (unsigned long)(tot >> 20), (unsigned long)(fre >> 20), nex, (int)nuts); }
++    untyped_report("fail");
+     return -101;
+ }
++/* ff-untyped: compact untyped accounting.  uts[].offset is a lower bound of
++ * what the kernel has handed out of each untyped (it never decreases when
++ * objects are freed), so "used" is an upper bound and "free~" a lower bound. */
++static void untyped_report(const char *tag)
++{
++    uint64_t tot = 0, used = 0; int nex = 0; uint64_t nch = 0;
++    for (int i = 0; i < nuts; i++) {
++        if (uts[i].is_device) continue;
++        uint64_t total = 1ULL << uts[i].size_bits;
++        /* children==0 => the kernel resets the watermark: whole region free */
++        uint64_t off = uts[i].children ? (uts[i].offset < total ? uts[i].offset : total) : 0;
++        tot += total; used += off; nch += uts[i].children;
++        if (uts[i].exhausted) nex++;
++    }
++    plat_log("[u] %s used<=%luMiB free>=%luMiB ex=%d/%d live_objs=%lu\n", tag,
++             (unsigned long)(used >> 20), (unsigned long)((tot - used) >> 20), nex, nuts, (unsigned long)nch);
++    for (int b = 11; b <= 30; b++) {
++        uint64_t t = 0, u = 0; int n = 0, nex2 = 0;
++        for (int i = 0; i < nuts; i++) {
++            if (uts[i].is_device || uts[i].size_bits != b) continue;
++            uint64_t total = 1ULL << b;
++            uint64_t off = uts[i].children ? (uts[i].offset < total ? uts[i].offset : total) : 0;
++            t += total; u += off; n++;
++            if (uts[i].exhausted) nex2++;
++        }
++        if (n) plat_log("[u]   bits=%d n=%d ex=%d total=%luMiB used<=%luMiB\n", b, n, nex2,
++                        (unsigned long)(t >> 20), (unsigned long)(u >> 20));
++    }
++}
+ 
+ static int alloc_object_evict(struct proc *p, word type, word size_bits, word *slot);
+ /* ---------- serial (COM1 via IOPort caps) ---------- */
+@@ -706,8 +787,14 @@
+ static int large_win_map(word cap);
+ static void large_win_unmap(word cap);
+ #define LARGE_WINDOW2_VA (LARGE_WINDOW_VA + LARGE_PAGE_SIZE)
++/* ff-untyped: permanent 2 MiB RW window used to compare a file-backed page
++ * against the file content before skipping its copy at fork. */
++#define FILE_SCRATCH_VA 0x9800000000ULL
++static unsigned char *file_scratch;
+ static int large_win2_map(word cap);
+ static void large_win2_unmap(word cap);
++static int span_is_clean_file(struct proc *parent, struct pageent *pe);
++static int page_is_clean_file(struct proc *parent, uint64_t va, const unsigned char *content);
+ static int shm_unmap_view(uint32_t cap); /* ff-shmcap: defined with the shm cache */
+ static int page_get_addr(word cap, uint64_t *out);
+ const char *ff_fs_path(uint32_t id); /* defined with the FF-FS block */
+@@ -1927,11 +2014,11 @@
+     p->brk_base = brk_base; p->brk_cur = brk_base;
+     p->stack_top = STACK_TOP; p->stack_bottom_limit = STACK_LIMIT_BOTTOM;
+     p->mmap_cursor = MMAP_REGION_LOW;
+-    for (uint64_t va = STACK_TOP - 256 * 1024; va < STACK_TOP; va += 4096) {
+-        int _e = vm_map_page_at(p, va);
+-        if (_e) plat_log("[disp] stack map va=%lx err=%d\n", va, _e);
+-        struct pageent *e = find_page(p, va); if (e) e->kind = PG_STACK;
+-    }
++    /* ff-untyped: the 256 KiB of stack right below STACK_TOP used to be mapped
++     * eagerly (64 frames + 64 caps per exec).  vm_demand_page already grows
++     * the stack on fault and the initial argv/env/auxv writes go through
++     * gmem_write -> vm_demand_page, so only the pages actually used are
++     * materialized now. */
+     /* build initial stack */
+     uint64_t sp = STACK_TOP;
+     /* strings area at top: argv, env, random */
+@@ -2050,6 +2137,7 @@
+             p->exe_node = node; p->exe_dyn = dyn;
+             LOG("[disp] exec dynamic OK pid=%d %s entry(interp)=%lx sp=%lx brk=%lx\n",
+                 p->pid, norm, (unsigned long)entry, (unsigned long)sp, (unsigned long)brk_base);
++            untyped_report("exec-dyn");
+             return 0;
+         }
+     }
+@@ -2064,10 +2152,15 @@
+ /* ff-connect: eager address-space copy for small processes (init, shell,
+  * command children).  This is the proven ff-stable behaviour, kept so the
+  * lazy path only applies to browser-sized parents. */
++static struct { uint64_t spans, spans_pages, p4k, holes, swap, zeros, bytes, shared_spans, shared_pages, shared_p4k, chk_cycles; } forkst;
++static inline uint64_t rdtsc_now(void);
++static uint64_t ff_tsc_hz;
+ static int fork_copy_eager(struct proc *parent, struct proc *child)
+ {
+     unsigned char bounce[4096];
+     word slot;
++    forkst.spans = forkst.spans_pages = forkst.p4k = forkst.holes = forkst.swap = forkst.zeros = forkst.bytes = 0;
++    forkst.shared_spans = forkst.shared_pages = forkst.shared_p4k = forkst.chk_cycles = 0;
+     /* Pass 1: LargePage spans first, so overlapping 4 KiB entries can be
+      * merged into the span copy instead of fighting its page table
+      * (PT_Map -> DeleteFirst when a PT is needed under a mapped LargePage). */
+@@ -2075,6 +2168,12 @@
+         struct pageent *pe = &parent->pages[i];
+         if (pe->kind == PG_IPC || pe->span <= 1 || !pe->frame_cap) continue;
+         uint64_t va = pe->va;
++        /* ff-untyped: a file-backed span whose content still equals the file
++         * needs no child frame: the child's filemap re-faults it on demand. */
++        { uint64_t _t0 = rdtsc_now();
++          int _cl = span_is_clean_file(parent, pe);
++          forkst.chk_cycles += rdtsc_now() - _t0;
++          if (_cl) { forkst.shared_spans++; forkst.shared_pages += pe->span; continue; } }
+         int e2 = large_win_map(pe->frame_cap);
+         if (e2) { LOG("[disp] fork large window err=%d va=%lx\n", e2, va); return -12; }
+         word cslot; int eh = alloc_object(9 /*LargePage*/, 21, &cslot);
+@@ -2088,6 +2187,7 @@
+         /* add_page creates the entry with span=1: record the real span so
+          * find_page()/overlap checks see the whole 2 MiB range. */
+         { struct pageent *ce = find_page(child, pe->va); if (ce) ce->span = pe->span; }
++        forkst.spans++; forkst.spans_pages += pe->span; forkst.bytes += (uint64_t)pe->span * 4096;
+         int er = page_map_guest_span(child, pe->va, cslot, pe->span);
+         if (er) {
+             LOG("[disp] fork large span map err=%d va=%lx; falling back 4K\n", er, va);
+@@ -2104,6 +2204,7 @@
+                 win_end(child, v, slot, _w2);
+                 if (add_page(child, v, slot, pe->kind)) { delete_cap(slot); large_win_unmap(pe->frame_cap); return -12; }
+                 if (page_map_guest(child, v, slot)) { large_win_unmap(pe->frame_cap); return -12; }
++                forkst.p4k++; forkst.bytes += 4096;
+             }
+             large_win_unmap(pe->frame_cap);
+         }
+@@ -2133,24 +2234,43 @@
+         }
+         if (cs) continue; /* already materialized */
+         if (pe->kind == PG_SWAP) {
++            unsigned char *sw = swap_base + (uint64_t)pe->frame_cap * 4096;
++            int nz = 0; for (int k = 0; k < 4096; k++) if (sw[k]) { nz = 1; break; }
++            if (!nz) { add_page(child, va, 0, PG_HOLE); forkst.zeros++; continue; }
+             int e = alloc_object(8, 12, &slot); if (e) return -12;
+             int _w2; if (win_begin(child, va, slot, &_w2)) { delete_cap(slot); return -12; }
+             memcpy((void *)(uintptr_t)WINDOW_VA, swap_base + (uint64_t)pe->frame_cap * 4096, 4096);
+             win_end(child, va, slot, _w2);
+             if (add_page(child, va, slot, PG_ZERO)) { delete_cap(slot); return -12; }
+             if (page_map_guest(child, va, slot)) return -12;
++            forkst.swap++; forkst.bytes += 4096;
+             continue;
+         }
+-        if (!pe->frame_cap) { add_page(child, va, 0, PG_HOLE); continue; } /* reservation hole */
+-        int e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
+-        { int _w1; if (win_begin(parent, va, pe->frame_cap, &_w1)) { delete_cap(slot); return -12; }
++        if (!pe->frame_cap) { add_page(child, va, 0, PG_HOLE); forkst.holes++; continue; } /* reservation hole */
++        /* ff-untyped: read the parent page first.  A page that is all zero
++         * needs no child frame at all: a hole re-faults as a fresh zero page
++         * in the child, and a later write by either side stays private.  This
++         * is exactly fork semantics and saves a 4 KiB frame + cap per zero
++         * page (untouched stack, BSS, fresh heap). */
++        { int _w1; if (win_begin(parent, va, pe->frame_cap, &_w1)) { return -12; }
+           memcpy(bounce, (void *)(uintptr_t)WINDOW_VA, 4096);
+           win_end(parent, va, pe->frame_cap, _w1); }
++        { int nz = 0; for (int k = 0; k < 4096; k++) if (bounce[k]) { nz = 1; break; }
++          if (!nz) { add_page(child, va, 0, PG_HOLE); forkst.zeros++; continue; } }
++        /* ff-untyped: clean file page -> child re-faults it from its filemap. */
++        if (pe->kind == PG_FILE) {
++            uint64_t _t0 = rdtsc_now();
++            int _cl = page_is_clean_file(parent, va, bounce);
++            forkst.chk_cycles += rdtsc_now() - _t0;
++            if (_cl) { forkst.shared_p4k++; continue; }
++        }
++        int e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
+         { int _w2; if (win_begin(child, va, slot, &_w2)) { delete_cap(slot); return -12; }
+           memcpy((void *)(uintptr_t)WINDOW_VA, bounce, 4096);
+           win_end(child, va, slot, _w2); }
+         if (add_page(child, va, slot, pe->kind)) { delete_cap(slot); return -12; }
+         if (page_map_guest(child, va, slot)) return -12;
++        forkst.p4k++; forkst.bytes += 4096;
+     }
+     return 0;
+ }
+@@ -2209,7 +2329,16 @@
+                     return -12;
+                 } } }
+     {
++        untyped_report("fork-pre");
+         int er = fork_copy_eager(parent, child);
++        plat_log("[fork] copy pid=%d->%d spans=%lu pages_in_spans=%lu p4k=%lu holes=%lu swap=%lu zeros=%lu shared_spans=%lu shared_pages=%lu shared_p4k=%lu bytes=%luKiB chk_ms=%lu npages_child=%d\n",
++                 parent->pid, pid, (unsigned long)forkst.spans, (unsigned long)forkst.spans_pages,
++                 (unsigned long)forkst.p4k, (unsigned long)forkst.holes, (unsigned long)forkst.swap,
++                 (unsigned long)forkst.zeros, (unsigned long)forkst.shared_spans,
++                 (unsigned long)forkst.shared_pages, (unsigned long)forkst.shared_p4k,
++                 (unsigned long)(forkst.bytes >> 10),
++                 (unsigned long)(ff_tsc_hz ? forkst.chk_cycles / (ff_tsc_hz / 1000) : 0), child->npages);
++        untyped_report(er ? "fork-fail" : "fork-post");
+         if (er) {
+             for (int i = 0; i < MAX_FD; i++) if (child->fds[i]) { child->fds[i]->refcount--; child->fds[i] = 0; }
+             proc_teardown_objects(child);
+@@ -2379,6 +2508,61 @@
+     large_win2_slot = 0;
+ }
+ 
++/* ff-untyped: permanent RW window for file comparisons at fork. */
++static int file_scratch_setup(void)
++{
++    if (file_scratch) return 0;
++    int ptp = 0;
++    int e = ensure_pd(&root_vspace_holder, FILE_SCRATCH_VA, &ptp);
++    if (e || ptp) { LOG("[scratch] ensure_pd err=%d ptp=%d\n", e, ptp); return -1; }
++    word slot; e = alloc_object(9 /*LargePage*/, 21, &slot);
++    if (e) { LOG("[scratch] alloc err=%d\n", e); return -1; }
++    word caps[1] = { ROOT_VSPACE_CAP }; word mrs[3] = { FILE_SCRATCH_VA, 15, 0 }; word out[4];
++    e = invoke(slot, 39 /*Page_Map*/, mrs, 3, caps, 1, out);
++    if (e) { LOG("[scratch] Page_Map err=%d\n", e); delete_cap(slot); return -1; }
++    file_scratch = (unsigned char *)(uintptr_t)FILE_SCRATCH_VA;
++    LOG("[scratch] file compare window cap=%lu va=%lx\n", slot, (unsigned long)FILE_SCRATCH_VA);
++    return 0;
++}
++
++/* ff-untyped: is the content of a parent page/span exactly what the child
++ * would read back from its filemaps?  If yes the copy can be skipped: the
++ * child re-faults the pages from the file on demand and fork semantics are
++ * preserved (the parent's later private writes are invisible either way,
++ * since the child reads the immutable file content).  Conservative: any
++ * doubt (no filemap coverage, window/pread failure) returns 0 = copy. */
++static int span_is_clean_file(struct proc *parent, struct pageent *pe)
++{
++    if (!file_scratch || pe->kind != PG_FILE || pe->span < 2 || !pe->frame_cap) return 0;
++    uint64_t base = pe->va, end = base + (uint64_t)pe->span * 4096;
++    if (large_win_map(pe->frame_cap)) return 0;
++    int same = 1;
++    /* Walk filemap by filemap (each step jumps to the end of the current
++     * one).  The old code called vm_find_filemap() for all 512 pages first,
++     * and that is a linear scan of the proc's filemap table: 173 spans x
++     * 512 x ~400 entries dominated the whole fork (chk_ms ~21-27 s). */
++    for (uint64_t va = base; va < end && same; ) {
++        struct filemap *f = vm_find_filemap(parent, va);
++        if (!f || va < f->start || va >= f->end) { same = 0; break; }
++        uint64_t e2 = f->end < end ? f->end : end;
++        uint64_t n = e2 - va;
++        int r = ff_fs_pread(f->ff_id, f->file_off + (va - f->start), file_scratch + (va - base), (uint32_t)n);
++        if (r < 0 || (uint64_t)r != n) same = 0;
++        va = e2;
++    }
++    if (same) same = (memcmp(file_scratch, (void *)(uintptr_t)LARGE_WINDOW_VA, (size_t)(end - base)) == 0);
++    large_win_unmap(pe->frame_cap);
++    return same;
++}
++static int page_is_clean_file(struct proc *parent, uint64_t va, const unsigned char *content)
++{
++    if (!file_scratch) return 0;
++    struct filemap *f = vm_find_filemap(parent, va);
++    if (!f || va < f->start || va >= f->end) return 0;
++    int r = ff_fs_pread(f->ff_id, f->file_off + (va - f->start), file_scratch, 4096);
++    return (r == 4096) && (memcmp(file_scratch, content, 4096) == 0);
++}
++
+ /* Page_Map for a frame spanning `span` pages (1 = Page, 512 = LargePage). */
+ static int page_map_guest_span(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t span)
+ {
+@@ -2703,7 +2887,7 @@
+     word mrs[6] = { 9 /*LargePage*/, 21, 0, 0, base, SWAP_LARGE };
+     int e = invoke(uts[best].cap, 1 /*UntypedRetype*/, mrs, 6, caps, 1, out);
+     if (e) { plat_log("[swap] BLOCKED retype err=%d untyped=%lu bits=%u\n", e, uts[best].cap, uts[best].size_bits); return -1; }
+-    uts[best].offset = bestoff + need;
++    uts[best].offset = bestoff + need; ut_charge(best, base, SWAP_LARGE);
+     for (int k = 0; k < SWAP_LARGE; k++) {
+         uint64_t va = SWAP_VA + (uint64_t)k * LARGE_PAGE_SIZE;
+         int ptp = 0; int pe = ensure_pd(&root_vspace_holder, va, &ptp);
+@@ -2805,7 +2989,7 @@
+     word mrs[6] = { 9 /*LargePage*/, 21, 0, 0, base, MAX_PROC + RAMFS_ARENA_LARGE + DYNPOOL_ARENA_LARGE };
+     int e = invoke(uts[best].cap, 1 /*UntypedRetype*/, mrs, 6, caps, 1, out);
+     if (e) { plat_log("[arena] BLOCKED retype err=%d\n", e); return -1; }
+-    uts[best].offset = bestoff + need;
++    uts[best].offset = bestoff + need; ut_charge(best, base, MAX_PROC + RAMFS_ARENA_LARGE + DYNPOOL_ARENA_LARGE);
+     for (int k = 0; k < MAX_PROC + RAMFS_ARENA_LARGE + DYNPOOL_ARENA_LARGE; k++) {
+         uint64_t va = PAGE_ARENA_VA + (uint64_t)k * PAGE_ARENA_STRIDE;
+         int ptp = 0; int pe = ensure_pd(&root_vspace_holder, va, &ptp);
+@@ -2946,7 +3130,16 @@
+ {
+     int er = alloc_object(type, size_bits, slot);
+     if (evict_busy) return er;
+-    for (int t = 0; er == -100 && t < 512; t++) {
++    /* ff-untyped: -100 is "CNode full", -101 is "untyped pool exhausted".
++     * Both are relieved by giving memory back: evicting a clean file page
++     * (or spilling an anon page to the swap arena) unmaps and deletes its
++     * frame cap, which frees a CNode slot AND returns the frame to its
++     * untyped -- once the untyped has no live children the kernel resets its
++     * watermark and the whole region is reusable.  Before this, an untyped
++     * shortage was fatal even with hundreds of MiB of evictable guest pages. */
++    int t = 0;
++    while ((er == -100 || er == -101) && t < 512) {
++        t++;
+         evict_busy = 1;
+         int got = evict_file_page(p);
+         if (!got) got = evict_any_page(p); /* ff-page: spill a 4K page to the swap arena */
+@@ -2970,10 +3163,17 @@
+      * file offset, so content equals what 4K faults produce, at 1 cap per
+      * 512 pages instead of 512. */
+     {
+-        enum { MAX_PIECE = 16 };
++        enum { MAX_PIECE = 64 };
+         uint64_t pstart[MAX_PIECE], pend[MAX_PIECE], pfoff[MAX_PIECE]; uint32_t pid_[MAX_PIECE];
+         int np = 0, covered = 1; uint64_t cur = chunk;
+         while (cur < chunk + LARGE_PAGE_SIZE) {
++            /* ff-untyped: the piece list is a fixed-size stack array.  A 2 MiB
++             * chunk covered by many adjacent filemaps (every library mmap is
++             * its own entry) used to overflow it: the writes ran past pid_[]
++             * into the saved registers/return address and the dispatcher
++             * jumped to a bogus address (cap fault at ip=0x1000/0x2000 in the
++             * connect evidence).  Stop collecting and fall back to 4K. */
++            if (np >= MAX_PIECE) { covered = 0; break; }
+             struct filemap *f = vm_find_filemap(p, cur);
+             if (!f) {
+                 /* ff-page: gap (typically ld.so's PROT_NONE reservation between
+@@ -2983,7 +3183,6 @@
+                     struct filemap *g = vm_find_filemap(p, v);
+                     if (g) { next = v; break; }
+                 }
+-                if (np >= MAX_PIECE) { covered = 0; break; }
+                 pstart[np] = cur; pend[np] = next; pid_[np] = 0xffffffffu; pfoff[np] = 0;
+                 np++; cur = next; continue;
+             }
+@@ -3211,6 +3410,7 @@
+ /* ---------- demand paging ---------- */
+ int vm_demand_page(struct proc *p, uint64_t addr)
+ {
++    if (!p) return -1; /* ff-untyped: never deref a null proc from a fault */
+     uint64_t va = addr & PAGE_MASK;
+     note_fault_va(va);
+     /* ff-page: never clobber an existing registry entry -- if the frame is
+@@ -3227,6 +3427,9 @@
+             int sr = vm_map_page_at(p, va);
+             if (sr == 0) { struct pageent *nx = find_page(p, va); if (nx) touch_page(p, (int)(nx - p->pages)); return 0; }
+             plat_log("[disp] swap restore FAILED va=%lx err=%d; falling back to filemap (content may be lost)\n", va, sr);
++            /* ff-untyped: vm_map_page_at may evict/swap-remove registry
++             * entries, so the old pointer is stale here.  Re-find it. */
++            ex = find_page(p, va);
+         }
+         if (ex && ex->frame_cap && ex->kind != PG_SWAP && ex->kind != PG_HOLE) {
+             touch_page(p, (int)(ex - p->pages));
+@@ -3487,9 +3690,19 @@
+  */
+ #define FF_DMA_VA        0x9500000000ULL  /* 64 KiB window in root vspace  */
+ #define FF_QUEUE_VA      (FF_DMA_VA + 0x0000)
+-#define FF_REQ_VA        (FF_DMA_VA + 0x8000)
+-#define FF_STATUS_VA     (FF_DMA_VA + 0x9000)
+-#define FF_MAX_CHUNK     3584u            /* 7 sectors: hdr(16)+data in 4K */
++#define FF_REQ_VA        (FF_DMA_VA + 0x8000)  /* up to 16 pages for the blk request */
++/* ff-untyped: the request window is 16 pages at worst (0x8000..0x18000); the
++ * status page must live OUTSIDE it.  At 0xF000 it overlapped page 6 of an
++ * 8-page contiguous run and the last Page_Map silently replaced that request
++ * page with the status frame (index chunks read back as zeros). */
++#define FF_STATUS_VA     (FF_DMA_VA + 0x18000)
++#define FF_REQ_WANT      16               /* 64 KiB request window -> 127 sectors */
++/* ff-untyped: the request data window used to be a single 4 KiB page, so every
++ * disk read was capped at 7 sectors (3584 B): a 2 MiB file compare or a big
++ * load took ~600 virtio round trips.  The window is now as many physically
++ * contiguous pages as the allocator hands out, and reads use the whole run. */
++static int ff_req_max_sec = 7;
++#define FF_MAX_CHUNK     ((uint32_t)(ff_req_max_sec * 512))
+ #define FF_MAX_ENTRIES   FF_FS_MAX_ENTRIES
+ 
+ struct ffent {
+@@ -3512,6 +3725,7 @@
+ static volatile unsigned char *ff_desc, *ff_avail, *ff_used;
+ static volatile unsigned char *ff_req, *ff_status;
+ static uint64_t ff_desc_pa, ff_req_pa, ff_status_pa;
++static int ff_req_npages = 1;
+ 
+ static int ff_map_ram_page(uint64_t va, word *slot_out, uint64_t *pa_out)
+ {
+@@ -3538,6 +3752,33 @@
+     volatile unsigned char *p = (volatile unsigned char *)(uintptr_t)va;
+     for (int i = 0; i < 4096; i++) p[i] = 0;
+ }
++/* Reserve and map FF_REQ_WANT pages at FF_REQ_VA, then use the longest
++ * physically contiguous run as the virtio request buffer. */
++static int ff_alloc_req_pages(int want)
++{
++    uint64_t rpa[FF_REQ_WANT]; word rsl[FF_REQ_WANT]; uint64_t rva[FF_REQ_WANT];
++    int n = 0;
++    for (int i = 0; i < want; i++) {
++        uint64_t va = FF_REQ_VA + (uint64_t)i * 0x1000;
++        int e = ff_map_ram_page(va, &rsl[n], &rpa[n]);
++        if (e) break;
++        rva[n] = va; n++;
++    }
++    int best = 0, beststart = 0, run = 1;
++    for (int i = 1; i <= n; i++) {
++        if (i < n && rpa[i] == rpa[i - 1] + 4096) { run++; continue; }
++        if (run > best) { best = run; beststart = i - run; }
++        run = 1;
++    }
++    if (best < 1) { LOG("[fffs] BLOCKED: no request pages\n"); return -2; }
++    ff_req_pa = rpa[beststart];
++    ff_req = (volatile unsigned char *)(uintptr_t)rva[beststart];
++    ff_req_npages = best;
++    ff_req_max_sec = (int)(((uint64_t)best * 4096 - 16) / 512);
++    LOG("[fffs] request window pages=%d (of %d mapped) max_sec=%d pa=%lx va=%lx\n",
++        best, n, ff_req_max_sec, ff_req_pa, rva[beststart]);
++    return 0;
++}
+ 
+ static int ff_io_in8(uint32_t off, int *v)  { return io_in8c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
+ static int ff_io_out8(uint32_t off, int v)  { return io_out8c(ff_ioport_cap, (int)(ff_bar_io + off), v); }
+@@ -3612,7 +3853,7 @@
+ static int ff_virtio_read(uint64_t sector, uint32_t nsec)
+ {
+     if (!ff_ready) return -1;
+-    if (nsec == 0 || nsec > 7) return -2;
++    if (nsec == 0 || nsec > (uint32_t)ff_req_max_sec) return -2;
+     if (sector + nsec > ff_capacity_sectors) {
+         LOG("[fffs] read past capacity sector=%lu nsec=%u cap=%lu\n", sector, nsec, ff_capacity_sectors);
+         return -3;
+@@ -3682,7 +3923,7 @@
+         uint32_t secoff = (uint32_t)(off & 511);
+         if (secoff == 0 && len >= 512) {
+             uint32_t nsec = len >> 9;
+-            if (nsec > 7) nsec = 7;
++            if (nsec > (uint32_t)ff_req_max_sec) nsec = (uint32_t)ff_req_max_sec;
+             if (ff_virtio_read(sector, nsec)) return -1;
+             uint32_t n = nsec << 9;
+             for (uint32_t i = 0; i < n; i++) p[i] = data[i];
+@@ -3820,12 +4061,11 @@
+         qpas[0] + used_off, qvas[0] + used_off);
+     for (int i = 0; i < qpages; i++) ff_zero_page(qvas[i]);
+ 
+-    word sr = 0, ss = 0;
+-    e = ff_map_ram_page(FF_REQ_VA, &sr, &ff_req_pa); if (e) return e;
++    word ss = 0;
++    e = ff_alloc_req_pages(FF_REQ_WANT); if (e) return e;
+     e = ff_map_ram_page(FF_STATUS_VA, &ss, &ff_status_pa); if (e) return e;
+-    ff_req = (volatile unsigned char *)(uintptr_t)FF_REQ_VA;
+     ff_status = (volatile unsigned char *)(uintptr_t)FF_STATUS_VA;
+-    ff_zero_page(FF_REQ_VA);
++    for (int i = 0; i < ff_req_npages; i++) ff_zero_page((uint64_t)(uintptr_t)ff_req + (uint64_t)i * 0x1000);
+     ff_zero_page(FF_STATUS_VA);
+     LOG("[fffs] dma req_pa=%lx status_pa=%lx\n", ff_req_pa, ff_status_pa);
+ 
+@@ -4007,7 +4247,7 @@
+     word mrs[6] = { 8 /*Page*/, 12, 0, 0, base, NET_DMA_PAGES };
+     int e = invoke(uts[best].cap, 1 /*UntypedRetype*/, mrs, 6, caps, 1, out);
+     if (e) { plat_log("[net] BLOCKED DMA retype window err=%d untyped=%lu bits=%u off=%lu\n", e, uts[best].cap, uts[best].size_bits, bestoff); return -1; }
+-    uts[best].offset = bestoff + need;
++    uts[best].offset = bestoff + need; ut_charge(best, base, NET_DMA_PAGES);
+     uint64_t p0 = 0;
+     for (int k = 0; k < NET_DMA_PAGES; k++) {
+         uint64_t pa = 0;
+@@ -4526,6 +4766,8 @@
+         LOG("[disp] started /init pid=%d WriteRegisters err=%d\n", pid, e);
+     }
+     large_win_setup();
++    file_scratch_setup();
++    untyped_report("boot");
+     LOG("[disp] entering fault loop pid1 exists, next_pid=%d\n", next_pid);
+     /* main fault loop: NBRecv+yield instead of blocking Recv so fault
+        delivery is always the queued path (SP field consistent = true rsp;
+@@ -4579,6 +4821,7 @@
+         struct thread *ft = plat_thread_by_tid(pidf);
+         if (!ft) { LOG("[disp] fault label=%lu len=%lu badge=%lu no thread, ignore\n", label, len, badge); continue; }
+         struct proc *p = ft->proc;
++        if (!p || !p->used) { LOG("[disp] fault label=%lu tid=%d stale proc, ignore\n", label, ft->tid); continue; }
+         loop_iters++;
+         plat_serial_drain();
+         service_parks();

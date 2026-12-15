@@ -1,0 +1,480 @@
+diff -Naur lm-pk-a/src/root_main.c lm-pk-b/src/root_main.c
+--- a/src/root_main.c	2026-12-13 11:34:00.896958233 -0300
++++ b/src/root_main.c	2026-12-13 19:28:30.212237590 -0300
+@@ -1131,12 +1131,14 @@
+ }
+ /* Resume up to nr_wake threads parked on futex word `uaddr`.  Returns the
+  * number actually resumed.  Called from futex_wake and clear_child_tid. */
+-int plat_futex_wake(uint64_t uaddr, int nr_wake)
++int plat_futex_wake(struct proc *p, uint64_t uaddr, int nr_wake)
+ {
+     int n = 0;
+     for (int i = 0; i < MAX_THREADS && n < nr_wake; i++) {
+         struct thread *t = &threads[i];
+-        if (!t->used || t->park_kind != 1 || t->futex_uaddr != uaddr) continue;
++        /* same process: guest VAs are per-process (shared-memory futexes at
++           different VAs are not modelled; cross-process wake was wrong). */
++        if (!t->used || t->proc != p || t->park_kind != 1 || t->futex_uaddr != uaddr) continue;
+         word out[4];
+         int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+         t->park_kind = 0;
+@@ -1163,7 +1165,19 @@
+     int n = 0;
+     for (int i = 0; i < MAX_THREADS; i++) {
+         struct thread *t = &threads[i];
+-        if (!t->used || t->park_kind != 2 || t->park_pipe != pipe_id) continue;
++        if (!t->used) continue;
++        if (t->park_kind == 3 && t->park_pipe == pipe_id) {
++            /* poll waiter: resume only if the poll set is now ready (the
++               guest re-runs poll() and writes the real revents). */
++            if (!plat_poll_ready(t)) continue;
++            word out[4];
++            int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
++            t->park_kind = 0;
++            if (!e) n++;
++            plat_log("[disp] poll wake tid=%d pipe=%u e=%d\n", t->tid, pipe_id, e);
++            continue;
++        }
++        if (t->park_kind != 2 || t->park_pipe != pipe_id) continue;
+         long res = 0;
+         if (!plat_pipe_complete(t, &res)) { plat_log("[disp] pipe stay tid=%d pipe=%u\n", t->tid, pipe_id); continue; }
+         int we = thread_set_rax(t, (uint64_t)res);
+@@ -1182,7 +1196,8 @@
+  * only thing running here).  `never-ran` compares rip/rsp against the context
+  * written at creation, which distinguishes "TCB never scheduled" from
+  * "thread stuck at a userspace/kernel address". */
+-static int idle_iters, idle_dumps, idle_prints, idle_unparked;
++static int idle_iters, idle_dumps, idle_prints, idle_unparked, idle_ep_dumps;
++static int periodic_dumps;
+ /* Defensive: if the dispatcher has been idle long enough, every parked thread
+  * is given a spurious wakeup (legal per the futex contract).  This breaks any
+  * remaining lost-wakeup/ordering deadlock instead of hanging forever. */
+@@ -1199,6 +1214,28 @@
+     }
+ }
+ static uint64_t loop_iters;
++/* ff-lastmile: liveness watchdog.  Every N dispatcher messages, dump the
++ * futex waiters (uaddr/expected/current word) and give each a spurious
++ * wakeup (legal per the futex contract).  This breaks a lost-wakeup deadlock
++ * without knowing which thread missed the signal, and leaves a trace of the
++ * word values at the moment it fired. */
++static int lm_watchdog_unpark(void)
++{
++    int n = 0;
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used || t->park_kind != 1) continue;
++        uint32_t cur = 0; int gr = -1;
++        if (t->proc) gr = gmem_read(t->proc, t->futex_uaddr, &cur, 4);
++        plat_log("[dl] wd tid=%d uaddr=%lx val=%x cur=%x gr=%d\n",
++                 t->tid, (unsigned long)t->futex_uaddr, t->futex_val, cur, gr);
++        word out[4];
++        int re = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
++        t->park_kind = 0;
++        if (!re) n++;
++    }
++    return n;
++}
+ /* skip_tid: thread whose reply cap the dispatcher currently holds.  Invoking
+  * anything (even TCBReadRegisters) while a reply is pending corrupts that
+  * thread's saved context in this kernel, so it is dumped state-only. */
+@@ -1218,6 +1255,52 @@
+             plat_log("[dl]   start_rip=%lx start_rsp=%lx never-ran=%d\n",
+                      (unsigned long)t->start_rip, (unsigned long)t->start_rsp,
+                      (t->start_rip && ctx[0] == t->start_rip && ctx[1] == t->start_rsp));
++        /* ff-lastmile: most recent traps, newest first */
++        for (int k = 0; k < 8; k++) {
++            int idx = (t->hist_i - 1 - k + 16) % 8;
++            if (!t->hist_nr[idx]) break;
++            plat_log("[dl]   h[%d] nr=%lu ret=%ld rip=%lx\n", k,
++                     (unsigned long)t->hist_nr[idx], (long)t->hist_ret[idx],
++                     (unsigned long)t->hist_rip[idx]);
++        }
++    }
++}
++/* ff-lastmile: record one trap in the thread's history ring. */
++static void hist_push(struct thread *t, uint64_t nr, long ret, uint64_t rip)
++{
++    int i = t->hist_i & 7;
++    t->hist_nr[i] = nr ? nr : 1; t->hist_ret[i] = (uint64_t)ret; t->hist_rip[i] = rip;
++    t->hist_i++;
++}
++/* ff-lastmile: stall watchdog.  The park/wake state of every thread is hashed;
++ * if it does not change for many dispatcher messages, dump everything (thread
++ * table + last traps) instead of relying on the idle timeout, which never
++ * fires while some thread keeps trapping. */
++static uint64_t stall_sig; static int stall_n, stall_dumps; static uint64_t stall_msgs;
++static void stall_check(int skip_tid)
++{
++    uint64_t sig = 1469598103934665603ULL;
++    int used = 0;
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used) continue;
++        used++;
++        uint64_t v = (uint64_t)t->tid * 131 + (uint64_t)t->park_kind * 7 + (uint64_t)t->state;
++        sig = (sig ^ v) * 1099511628211ULL;
++        sig = (sig ^ t->futex_uaddr) * 1099511628211ULL;
++        sig = (sig ^ t->futex_val) * 1099511628211ULL;
++        sig = (sig ^ (uint64_t)t->park_pipe) * 1099511628211ULL;
++    }
++    sig = (sig ^ (uint64_t)used) * 1099511628211ULL;
++    stall_msgs++;
++    if (sig != stall_sig) { stall_sig = sig; stall_n = 0; return; }
++    stall_n++;
++    if (stall_n == 3000 || stall_n == 12000 || (stall_n > 12000 && stall_n % 30000 == 0)) {
++        if (stall_dumps < 30) {
++            plat_log("[dl] stall=%d msgs=%lu used=%d\n", stall_n, (unsigned long)stall_msgs, used);
++            dbg_threads("stall: park state unchanged", skip_tid);
++            stall_dumps++;
++        }
+     }
+ }
+ /* Thread exit: clear child_tid (wakes joiners) and mark this thread dead.
+@@ -1229,7 +1312,7 @@
+         uint32_t old = 0; gmem_read(p, t->tid_addr, &old, 4);
+         uint32_t z = 0;
+         gmem_write(p, t->tid_addr, &z, 4);
+-        int nw = plat_futex_wake(t->tid_addr, 1 << 20);
++        int nw = plat_futex_wake(t->proc, t->tid_addr, 1 << 20);
+         plat_log("[disp] thread exit tid=%d tid_addr=%lx old=%x woke=%d\n",
+                  t->tid, (unsigned long)t->tid_addr, old, nw);
+         t->tid_addr = 0;
+@@ -1250,6 +1333,34 @@
+     p->exit_status = status;
+     p->state = PR_ZOMBIE;
+ }
++/* ff-lastmile: reclaim the slots of exited (zombie) threads.  MAX_THREADS=48
++ * was a hard ceiling: every exit leaked its slot and its root-CNode TCB cap
++ * forever, so long Firefox runs ended with `alloc_thread_slot()` failing
++ * (nsThreadPool: "Failed to create a new thread when pool is empty" ->
++ * MOZ_CRASH) or with pools stuck waiting for a thread that cannot exist.
++ * The exiting TCB is left blocked on the reply we never send; TCBSuspend
++ * cancels that reply and TCB cap deletion returns the CNode slot. */
++static int reap_zombie_threads(int skip_tid)
++{
++    int n = 0;
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used || t->state != PR_ZOMBIE || t->is_main || t->tid == skip_tid) continue;
++        word out[4];
++        if (t->tcb_cap) { invoke(t->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out); delete_cap(t->tcb_cap); }
++        /* the badged fault endpoint lives in the process own CNode: free that
++           slot too, or the next mint into it fails ("Destination not empty"). */
++        if (t->proc && t->proc->cnode_cap && t->ep_slot) {
++            word dm[2] = { t->ep_slot, 10 };
++            invoke(t->proc->cnode_cap, 18 /*CNodeDelete*/, dm, 2, 0, 0, out);
++        }
++        seccomp_thread_free(t);
++        plat_log("[disp] reap zombie tid=%d tcb=%u ep=%u\n", t->tid, (unsigned)t->tcb_cap, (unsigned)t->ep_slot);
++        t->tcb_cap = 0; t->ep_slot = 0; t->used = 0; t->state = PR_FREE; t->proc = 0;
++        n++;
++    }
++    return n;
++}
+ int plat_collect_zombie(int ppid, int target, int *zpid, int *status, int *has_child)
+ {
+     *has_child = 0;
+@@ -1292,6 +1403,7 @@
+ {
+     if (!child_stack_top) return -22; /* EINVAL: CLONE_THREAD needs a stack */
+     struct thread *nt = alloc_thread_slot();
++    if (!nt) { reap_zombie_threads(-1); nt = alloc_thread_slot(); }
+     if (!nt) return -11;
+     if (seccomp_inherit(pt, nt)) { free_thread_slot(nt); return -12; }
+     int tid = next_tid++;
+@@ -1300,9 +1412,13 @@
+     nt->gs_base = pt->gs_base;
+     nt->tid_addr = (clone_flags & CLONE_CHILD_CLEARTID_F) ? ctid_ptr : 0;
+     uint32_t ep_slot = 1;
+-    for (int i = 0; i < MAX_THREADS; i++)
+-        if (threads[i].used && threads[i].proc == p && threads[i].ep_slot >= ep_slot)
+-            ep_slot = threads[i].ep_slot + 1;
++    for (;;) {
++        int taken = 0;
++        for (int i = 0; i < MAX_THREADS; i++)
++            if (threads[i].used && threads[i].proc == p && threads[i].ep_slot == ep_slot) { taken = 1; break; }
++        if (!taken) break;
++        ep_slot++;
++    }
+     int e = mint_fault_ep(p, ep_slot, tid);
+     if (e) { LOG("[disp] thread mint ep err=%d pid=%d slot=%u\n", e, p->pid, ep_slot); free_thread_slot(nt); return -12; }
+     nt->ep_slot = ep_slot;
+@@ -3729,19 +3845,19 @@
+             raw_syscall((word)-8 /*NBRecv*/, fault_ep_cap_obj, 0, 0, 0, 0, 0, &o);
+             badge = o.rdi; for (int i = 0; i < 4; i++) regmr[i] = o.mr[i];
+             tag = o.rsi;
+-            if (mi_label(tag) != 0) { idle_iters = 0; idle_unparked = 0; break; }
++            if (mi_label(tag) != 0) { idle_iters = 0; idle_unparked = 0; idle_ep_dumps = 0; break; }
+             idle_iters++;
+             if (idle_iters == 300 && !idle_unparked) { idle_unparked = 1; futex_timeout_unpark(); }
+             if ((idle_iters == 200 || idle_iters == 1000 || idle_iters == 5000 ||
+-                 (idle_iters > 5000 && idle_iters % 20000 == 0)) && idle_dumps < 8) {
++                 (idle_iters > 5000 && idle_iters % 20000 == 0)) && idle_ep_dumps < 6) {
+                 int nlive = 0, npark = 0;
+                 for (int i = 0; i < MAX_THREADS; i++) {
+                     struct thread *t = &threads[i];
+                     if (!t->used || t->state == PR_ZOMBIE) continue;
+                     nlive++; if (t->park_kind) npark++;
+                 }
+-                if (idle_prints < 12) { plat_log("[dl] idle=%d live=%d parked=%d\n", idle_iters, nlive, npark); idle_prints++; }
+-                if (npark) { dbg_threads("idle with parked threads", -1); idle_dumps++; }
++                if (idle_prints < 24) { plat_log("[dl] idle=%d live=%d parked=%d\n", idle_iters, nlive, npark); idle_prints++; }
++                if (npark) { dbg_threads("idle with parked threads", -1); idle_ep_dumps++; }
+             }
+             plat_yield();
+         }
+@@ -3756,7 +3872,14 @@
+         if (!ft) { LOG("[disp] fault label=%lu len=%lu badge=%lu no thread, ignore\n", label, len, badge); continue; }
+         struct proc *p = ft->proc;
+         loop_iters++;
+-        if ((loop_iters % 3000) == 0 && idle_dumps < 8) {
++        stall_check(ft->tid);
++        if ((loop_iters & 255) == 0) reap_zombie_threads(ft->tid);
++        if ((loop_iters % 30000) == 0) {
++            int nwd = lm_watchdog_unpark();
++            plat_log("[dl] watchdog iter=%lu unparked=%d\n", (unsigned long)loop_iters, nwd);
++        }
++        int lm_trace = (loop_iters > 120000);
++        if ((loop_iters % 20000) == 0 && periodic_dumps < 12) {
+             int nlive = 0, npark = 0;
+             for (int i = 0; i < MAX_THREADS; i++) {
+                 struct thread *t = &threads[i];
+@@ -3764,7 +3887,7 @@
+                 nlive++; if (t->park_kind) npark++;
+             }
+             plat_log("[dl] periodic iter=%lu live=%d parked=%d\n", (unsigned long)loop_iters, nlive, npark);
+-            if (npark) { dbg_threads("periodic with parked threads", ft->tid); idle_dumps++; }
++            dbg_threads("periodic", ft->tid); periodic_dumps++;
+         }
+         if (label == 2) { /* UnknownSyscall */
+             struct uregs r;
+@@ -3775,7 +3898,10 @@
+             ft->last_regs = r; p->last_regs = r;
+             { static int _tn; if (_tn < 1500) { _tn++; uint64_t _s[3]; int _sr = gmem_read(p, r.rsp, _s, sizeof(_s)); plat_log("[disp] sc pid=%d tid=%d nr=%lu rip=%lx rsp=%lx w=%lx stk[0]=%lx stk[1]=%lx stk[2]=%lx\n", p->pid, ft->tid, r.rax, r.rip, r.rsp, mr[18] /* w: seL4 syscall word (int-trap path: 0xC8000000|nr); msg[18] */, _sr==24?_s[0]:0, _sr==24?_s[1]:0, _sr==24?_s[2]:0); } }
+             int action = ACT_RESUME;
++            if (lm_trace) plat_log("[M] %lu pre tid=%d nr=%lu a1=%lx a2=%lx a3=%lx\n", (unsigned long)loop_iters, ft->tid, r.rax, r.rdi, r.rsi, r.rdx);
+             long ret = syscall_dispatch(p, ft, &r, &action);
++            if (lm_trace) plat_log("[M] %lu dsp tid=%d nr=%lu ret=%ld act=%d\n", (unsigned long)loop_iters, ft->tid, r.rax, ret, action);
++            hist_push(ft, r.rax, ret, r.rip);
+             if (p->pid > 2) { extern void ring_push(uint64_t nr, uint64_t a1, uint64_t a2, uint64_t ret, uint64_t rip, uint64_t rsp); ring_push(r.rax, r.rdi, r.rsi, (uint64_t)ret, r.rip, r.rsp); }
+             if ((r.rax == 1 || r.rax == 20) && p->pid > 2 && ft->dbg_writes < 12) {
+                 ft->dbg_writes++;
+@@ -3852,7 +3978,9 @@
+                parked forever).  Suspending cancels the pending reply. */
+             if (ft->park_kind) {
+                 word out[4];
++                if (lm_trace) plat_log("[M] %lu pkpre tid=%d kind=%d ua=%lx val=%x\n", (unsigned long)loop_iters, ft->tid, ft->park_kind, (unsigned long)ft->futex_uaddr, ft->futex_val);
+                 int se = invoke(ft->tcb_cap, 11 /*TCBSuspend*/, 0, 0, 0, 0, out);
++                if (lm_trace) plat_log("[M] %lu pksusp se=%d\n", (unsigned long)loop_iters, se);
+                 int ready = 0;
+                 uint32_t cur = 0; int gr = -1;
+                 if (ft->park_kind == 1) {
+@@ -3869,17 +3997,25 @@
+                     } else {
+                         plat_log("[disp] pipe park tid=%d pipe=%u suspend=%d\n", ft->tid, ft->park_pipe, se);
+                     }
++                } else if (ft->park_kind == 3) {
++                    ready = plat_poll_ready(ft);
++                    plat_log("[disp] poll %s tid=%d pipe=%u suspend=%d\n", ready ? "unpark" : "park", ft->tid, ft->park_pipe, se);
+                 }
+                 if (ready) {
+                     ft->park_kind = 0;
+                     int re = invoke(ft->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+                     (void)re;
++                    if (lm_trace) plat_log("[M] %lu pkres re=%d\n", (unsigned long)loop_iters, re);
+                 }
+             } else {
++                if (lm_trace) plat_log("[M] %lu reply tid=%d\n", (unsigned long)loop_iters, ft->tid);
+                 reply0();
++                if (lm_trace) plat_log("[M] %lu replied\n", (unsigned long)loop_iters);
+             }
+         } else if (label == 5) { /* VMFault (tag 5 in this kernel) */
+             uint64_t ip = mr[0], addr = mr[1], prefetch = mr[2];
++            hist_push(ft, 0xFFF5, (long)addr, ip);
++            if (lm_trace) plat_log("[M] %lu vm tid=%d ip=%lx addr=%lx\n", (unsigned long)loop_iters, ft->tid, ip, addr);
+             if (vm_is_filemap(p, addr)) {
+                 /* file-backed demand: keep the log compact (one page per fault) */
+                 int fe = vm_demand_page(p, addr);
+diff -Naur lm-pk-a/src/syscall_core.c lm-pk-b/src/syscall_core.c
+--- a/src/syscall_core.c	2026-12-13 11:33:50.681794463 -0300
++++ b/src/syscall_core.c	2026-12-13 19:28:53.376092940 -0300
+@@ -805,6 +805,49 @@
+ 
+ }
+ 
++/* ff-lastmile: non-consuming readiness check for a thread parked in poll(2)
++ * (park_kind 3).  Only pipe fds keep the thread parked; anything else in the
++ * set (socket, serial, regular, invalid) reports "ready" so the thread is
++ * resumed and the guest re-runs poll() with the real revents. */
++
++static struct openfile *fd_get(struct proc *p, int fd);
++
++int plat_poll_ready(struct thread *t)
++
++{
++
++    if (!t || t->park_kind != 3) return 0;
++
++    struct proc *p = t->proc;
++
++    if (!p || !p->used) return 0;
++
++    int nfds = (int)t->park_len;
++
++    for (int i = 0; i < nfds; i++) {
++
++        unsigned char pf[8];
++
++        if (gmem_read(p, t->park_buf + (uint64_t)i * 8, pf, 8) < 0) return 1;
++
++        int fd = *(int32_t *)pf; short ev = *(short *)(pf + 4);
++
++        struct openfile *of = fd_get(p, fd);
++
++        if (!of) return 1;
++
++        if (of->kind == FD_PIPE_R) { struct pipeobj *pp = &pipes[of->pipe_id]; if ((ev & 1) && (pp->count > 0 || pp->writers == 0)) return 1; }
++
++        else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; if (pp->readers == 0 || (ev & 4)) return 1; }
++
++        else return 1; /* socket/serial/regular: let the guest re-poll */
++
++    }
++
++    return 0;
++
++}
++
+ 
+ static struct { int used; int fds[32]; uint32_t events[32]; uint64_t datas[32]; int n; } epolls[16];
+ 
+@@ -2101,7 +2144,7 @@
+ 
+     case 7: case 271: { /* poll / ppoll */
+ 
+-        int64_t timeout = (nr == 7) ? (int64_t)a3 : -1;
++        int64_t timeout = (nr == 7) ? (int64_t)(int32_t)a3 : -1; /* a3 is the 32-bit user timeout: sign-extend (-1 must stay -1) */
+ 
+         if (nr == 271 && a3) timeout = 0; /* finite: don't actually block long */
+ 
+@@ -2113,7 +2156,7 @@
+ 
+         for (;;) {
+ 
+-            int ready = 0; int any_serial_in = 0; int any_sock = 0;
++            int ready = 0; int any_serial_in = 0; int any_sock = 0; int any_pipe = 0; uint32_t first_pipe = 0;
+ 
+             for (int i = 0; i < nfds; i++) {
+ 
+@@ -2137,11 +2180,11 @@
+ 
+                 else if (of->kind == FD_REG || of->kind == FD_DIR) rev = ev & (1 | 4);
+ 
+-                else if (of->kind == FD_PIPE_R) { struct pipeobj *pp = &pipes[of->pipe_id]; if (pp->count) rev |= 1; if (pp->writers == 0) rev |= 0x10; }
++                else if (of->kind == FD_PIPE_R) { struct pipeobj *pp = &pipes[of->pipe_id]; any_pipe = 1; if (!first_pipe) first_pipe = of->pipe_id; if (pp->count) rev |= 1; if (pp->writers == 0) rev |= 0x10; }
+ 
+                 else if (of->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; any_sock = 1; plat_net_poll((int)of->pipe_id, &rd, &wr, &hu); if ((ev & 1) && rd) rev |= 1; if ((ev & 4) && wr) rev |= 4; if ((ev & 0x10) && hu) rev |= 0x10; if (hu && !rd) rev |= 0x11; }
+ 
+-                else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; if (pp->readers == 0) rev |= 8; else rev |= 4; }
++                else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; any_pipe = 1; if (!first_pipe) first_pipe = of->pipe_id; if (pp->readers == 0) rev |= 8; else rev |= 4; }
+ 
+                 *(short *)(pf + 6) = rev;
+ 
+@@ -2173,7 +2216,13 @@
+ 
+                 if (any_sock && ++sock_spins <= 12) continue; /* ff-page: bounded socket re-pump */
+ 
+-                for (int spin = 0; spin < 5000; spin++) { plat_yield(); if (any_serial_in && plat_serial_data_ready()) break; }
++                if (any_pipe && !any_sock) { /* ff-lastmile: block in poll until a pipe wakes us */
++                    t->park_kind = 3; t->park_pipe = first_pipe; t->park_buf = a1; t->park_len = (uint64_t)nfds;
++                    plat_log("[poll] park tid=%d fds=%d pipe=%u tmo=%ld\n", t->tid, nfds, first_pipe, (long)timeout);
++                    return 0;
++                }
++
++                for (int spin = 0; spin < 30; spin++) { plat_yield(); if (any_serial_in && plat_serial_data_ready()) break; }
+ 
+                 return 0;
+ 
+@@ -2191,6 +2240,12 @@
+ 
+             if (any_sock && ++sock_spins <= 2000) { plat_yield(); continue; } /* ff-page: block-poll socket */
+ 
++            if (any_pipe && !any_sock) { /* ff-lastmile: block in poll until a pipe wakes us */
++                t->park_kind = 3; t->park_pipe = first_pipe; t->park_buf = a1; t->park_len = (uint64_t)nfds;
++                plat_log("[poll] park tid=%d fds=%d pipe=%u tmo=-1\n", t->tid, nfds, first_pipe);
++                return 0;
++            }
++
+             plat_yield();
+ 
+             return 0; /* non-serial infinite poll: spurious wakeup (EINTR-like via 0) */
+@@ -4429,6 +4484,18 @@
+             /* no other thread could ever wake us: report spurious EAGAIN */
+             if (plat_thread_count_alive(p) <= 1) return -ERR_AGAIN;
+ 
++            /* ff-lastmile: timed wait.  The dispatcher has no real clock, so
++               parking with a timeout would sleep forever (the deadline is
++               never checked).  Report ETIMEDOUT right away instead: the
++               caller re-checks its deadline with clock_gettime, whose fake
++               clock advances on every call, so the timer eventually expires
++               and the wait loop makes progress. */
++            if (a4) {
++                static int ntw[MAX_PROC]; int pi = p->pid & (MAX_PROC-1);
++                if (ntw[pi] < 32) { ntw[pi]++; plat_log("[futex] timed-wait tid=%d uaddr=%lx val=%x tmo=%lx -> ETIMEDOUT\n", t->tid, uaddr, val, (unsigned long)a4); }
++                return -ERR_TIMEDOUT;
++            }
++
+             /* Park: root_main replies normally and then suspends this TCB.
+                A FUTEX_WAKE (or clear_child_tid) resumes it; the syscall
+                returns 0, a legal spurious wakeup.  Timeouts are not
+@@ -4442,7 +4509,7 @@
+ 
+         if (op == 1 || op == 10) { /* WAKE / WAKE_BITSET */
+ 
+-            int n = plat_futex_wake(uaddr, op == 10 ? (1 << 20) : (int)a3);
++            int n = plat_futex_wake(p, uaddr, op == 10 ? (1 << 20) : (int)a3);
+ 
+             plat_log("[futex] wake tid=%d uaddr=%lx nr=%d -> %d\n", t->tid, uaddr, (int)a3, n);
+ 
+@@ -4452,9 +4519,11 @@
+ 
+         if (op == 2 || op == 11) return 0; /* FD */
+ 
+-        if (op == 3 || op == 4) return 0; /* REQUEUE */
+-
+-        if (op == 5) return 0; /* CMP_REQUEUE adjust */
++        if (op == 3 || op == 4 || op == 5) { /* REQUEUE / CMP_REQUEUE: wake instead of moving */
++            int n = plat_futex_wake(p, uaddr, 1 << 20);
++            plat_log("[futex] requeue-op tid=%d uaddr=%lx op=%d -> woke=%d\n", t->tid, uaddr, op, n);
++            return n;
++        }
+ 
+         if (op == 6 || op == 7 || op == 8) { /* LOCK_PI etc */
+ 
+diff -Naur lm-pk-a/src/syscall_core.h lm-pk-b/src/syscall_core.h
+--- a/src/syscall_core.h	2026-12-13 11:34:05.569705021 -0300
++++ b/src/syscall_core.h	2026-12-13 19:28:05.975387085 -0300
+@@ -212,6 +212,9 @@
+     uint64_t start_rip, start_rsp;
+     int dbg_reads;
+     int dbg_writes;
++    /* ff-lastmile: ring of the last 8 traps of this thread (nr, ret, rip). */
++    uint64_t hist_nr[8], hist_ret[8], hist_rip[8];
++    int hist_i;
+     /* seccomp: filters newest-first (Linux keeps one stack per thread,
+      * copied on fork/CLONE_THREAD); no_new_privs gates installation. */
+     struct seccomp_filter *seccomp;
+@@ -220,10 +223,11 @@
+ extern struct thread threads[MAX_THREADS];
+ struct thread *plat_thread_by_tid(int tid);
+ /* futex parking helpers (root_main.c): wake returns #threads resumed */
+-int  plat_futex_wake(uint64_t uaddr, int nr_wake);
++int  plat_futex_wake(struct proc *p, uint64_t uaddr, int nr_wake);
+ int  plat_pipe_wake(uint32_t pipe_id);
+ int  plat_pipe_ready(uint32_t pipe_id);
+ int  plat_pipe_complete(struct thread *t, long *res);
++int  plat_poll_ready(struct thread *t);
+ int  plat_thread_count_alive(struct proc *p);
+ int  plat_thread_exit(struct proc *p, struct thread *t, int status);
+ void plat_thread_group_exit(struct proc *p, int status);

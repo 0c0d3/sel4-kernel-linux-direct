@@ -1,0 +1,88 @@
+--- a/Makefile
++++ b/Makefile
+@@ -23,9 +23,15 @@
+ 	$(CC) $(CFLAGS) -c src/syscall_core.c -o $@
+ 
+ # W2 TLS (optional, on by default in this integration copy): F5 tls_client.c
+-# + freestanding OpenSSL stubs + host libssl/libcrypto.a + embedded CA PEM.
++# + freestanding OpenSSL stubs + libssl/libcrypto.a + embedded CA PEM.
+ # F5_FIXED_TIME is baked into the stubs for X.509 date checks (demo entropy
+ # warning applies, see root_main.c). F5_CA_PEM: self-signed localhost cert.
++# TLS-UNLOCK: OPENSSL_DIR must point at an OpenSSL 3.0.13 static build made
++# with -fno-stack-protector (see run_qemu_tlsunlock.sh). Ubuntu's host
++# libssl.a/libcrypto.a carry 3288 %fs:0x28 stack-canary accesses; with the
++# root task running at fs_base=0 and wrfsbase unavailable (#UD under the
++# pristine FSGSBASE_INST-off kernel) the first canary read faults at VA
++# 0x28. The rebuilt libraries have zero %fs:0x28 / __stack_chk references.
+ W2_WITH_TLS ?= 1
+ F5_FIXED_TIME ?= $(shell date +%s)
+ F5_CA_PEM ?= /tmp/opencode/sel4-direct5/network-int/tls_cert.pem
+@@ -40,19 +46,22 @@
+ F5_OBJS := $(addprefix build/,$(addsuffix .o,$(F5_SRCS)))
+ 
+ build/%.o: src/f5/%.c src/f5/*.h
+-	$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Isrc/f5 -c $< -o $@
++	$(CC) $(CFLAGS) -fno-stack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Isrc/f5 -I$(OPENSSL_DIR)/include -c $< -o $@
+ 
+ ifeq ($(W2_WITH_TLS),1)
+ TLS_OBJS := build/tls_client.o build/openssl_freestanding_stubs.o build/tls_ca.o
+ build:
+ 	mkdir -p build
+ build/openssl_freestanding_stubs.o: src/f5/openssl_freestanding_stubs.c src/f5/*.h
+-	$(CC) $(CFLAGS) -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Isrc/f5 -DF5_FIXED_TIME=$(F5_FIXED_TIME) -c $< -o $@
++	$(CC) $(CFLAGS) -fno-stack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Isrc/f5 -DF5_FIXED_TIME=$(F5_FIXED_TIME) -c $< -o $@
+ build/tls_ca.c: $(F5_CA_PEM) gen_ca_c.py | build
+ 	python3 gen_ca_c.py $(F5_CA_PEM) $@
+ build/tls_ca.o: build/tls_ca.c src/f5/*.h
+-	$(CC) $(CFLAGS) -c $< -o $@
+-TLS_LIBS := -Bstatic -L/usr/lib/x86_64-linux-gnu -lssl -lcrypto
++	$(CC) $(CFLAGS) -fno-stack-protector -c $< -o $@
++# TLS-UNLOCK: rebuilt OpenSSL 3.0.13 (no-shared, __CNF_CFLAGS=-fno-stack-protector),
++# installed under $(OPENSSL_DIR)/lib64. Override OPENSSL_DIR to reuse another build.
++OPENSSL_DIR ?= /tmp/opencode/sel4-direct6/tlsfix/openssl-install
++TLS_LIBS := -Bstatic $(OPENSSL_DIR)/lib64/libssl.a $(OPENSSL_DIR)/lib64/libcrypto.a
+ else
+ TLS_OBJS :=
+ TLS_LIBS :=
+--- a/src/root_main.c
++++ b/src/root_main.c
+@@ -1132,27 +1132,20 @@
+ #if defined(W2_WITH_TLS) && W2_WITH_TLS
+ void f5_tls_debug(const char *s) { plat_log("[net-TLS] %s\n", s); }
+ 
+-static uint8_t f5_tls_block[4096] __attribute__((aligned(4096)));
+-static int f5_cpu_has_fsgsbase(void)
+-{
+-    uint32_t eax, ebx, ecx, edx;
+-    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(7), "c"(0));
+-    return (ebx >> 9) & 1;
+-}
++/* TLS-UNLOCK: no wrfsbase, no fake TCB. The W2 code executed wrfsbase here
++ * to install an F5-style fake TCB page for OpenSSL's stack canary
++ * (%fs:0x28), but the pristine first-build kernel has FSGSBASE_INST
++ * disabled (CR4.FSGSBASE off), so wrfsbase raises #UD and kills the
++ * rootserver. The fix is to remove the %fs dependency at the source:
++ * our own objects were already built -fno-stack-protector (base CFLAGS),
++ * and libssl/libcrypto are now rebuilt from OpenSSL 3.0.13 with
++ * -fno-stack-protector (see 002 patch / run_qemu_tlsunlock.sh), so the
++ * linked root-task contains no %fs:0x28 accesses and no *fsbase
++ * instructions at all (verified with objdump). The handshake itself is
++ * unchanged: real OpenSSL verify_peer against the embedded CA. */
+ static int f5_setup_fake_tls(void)
+ {
+-    /* Boot6/7/8 finding: QEMU TCG does not report CPUID.7.0:EBX9 for either
+-     * Nehalem or qemu64 models here, yet F5's PD executed wrfsbase fine on
+-     * this same QEMU (their cpu line qemu64,+fsgsbase, no CPUID gate). The
+-     * gate therefore false-negatives; proceed as F5 did and let the log
+-     * show the outcome (first-build kernel has CONFIG_FSGSBASE_MSR=1 and
+-     * INST disabled, so a #UD here is a hard kernel-config blocker). */
+-    plat_log("[net] TLS wrfsbase attempt (cpuid.7 ebx9=%d; F5 pattern, no gate)\n", f5_cpu_has_fsgsbase());
+-    uint64_t *tp = (uint64_t *)f5_tls_block;
+-    tp[0] = (uint64_t)(uintptr_t)f5_tls_block;
+-    tp[0x28/8] = 0x5f5f13579bdf2468ULL;
+-    __asm__ volatile("wrfsbase %0" :: "r"((uint64_t)(uintptr_t)f5_tls_block) : "memory");
+-    plat_log("[net] TLS fake TCB installed (fs canary page, F5 PD pattern)\n");
++    plat_log("[net] TLS no-wrfsbase: OpenSSL built -fno-stack-protector, fs_base unused\n");
+     return 0;
+ }
+ 

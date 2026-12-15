@@ -1,0 +1,27 @@
+ff-assert hashes (sha256)
+
+Pristine seL4 kernel (not rebuilt, not patched):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  kernel-x86_64-pc99
+
+Base patches (this track applies on top of both):
+b21e31201a64d5db8af348cafd9eda6f65ae5fabe5ff35f3bdcef069e543cddb  ff-page.patch
+30c6ce1542c41a4d2bc960bf629410c7efcdcd6e95f1d0040e3f45fc110f2c62  ff-plt.patch
+
+Deliverable:
+23162dc05e7230bcbb78773e3d5b16a5bf8e0663b54a29857c97e6c4d1ca1e26  ff-assert.patch
+   (applies cleanly on ff-page+ff-plt; reconstructs byte-identically the
+    root_main.c of the boot-3 build)
+
+Root-task builds (sandbox, ELF):
+b0447469c2a32873f46c70232f7a6eb0c2f56f664fd8aab7f0f4fa65be37c7e4  ff-page base
+4f58861a0885f337ed94008b456da47c5be9c90900b17cd2660fe3e39aa3e6ef  ff-page+ff-plt+probe          (boot 1)
+2aed695ed8a674855baee0a89fa7f0db0a152cfb65a1bf5af325f6299dc7a303  ff-page+ff-plt+fix+probe      (boot 2)
+62364b9e89ba70addfdee75f7a33bd62d521ae16351fd0817f0c494d5a48c615  ff-page+ff-plt+fix            (boot 3, exact deliverable)
+
+Guest libxul == host file (verified against firefox.manifest.json):
+6e13445d8c5dd1844f529318ecaac5ab79846dfd519dfebf3b36cb02bc7d01f4  libxul.so (191973944 bytes)
+
+Logs (evidence/final-vm4/assert/):
+d7fe435844545edb3fe0310207f8fa4022d8e6a8749170c18b86d71a5117e4ee  assert-boot-1-ptprobe.log
+7f7d6d0e67e643f82b9c70efd1c63d516a897fee5509cd54594546552ef1df07  assert-boot-2-ptdemote.log
+bcd2466a3f48da38bccc53a86f667a6334cdf737fe34fa45a8cfe3869f81c953  assert-boot-3-cleanfix.log

@@ -1,0 +1,5 @@
+root-task=/tmp/opencode/sel4-direct7/ff-bpf/out/root-task.elf
+58980babcf64b53ddf1d5293ddddc8ad7c07e9dc22408aa2142a50ae21927891  out/root-task.elf
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+out/root-task.elf:                                                                                ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, not stripped
+/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99: ELF 32-bit LSB executable, Intel 80386, version 1 (SYSV), statically linked, with debug_info, not stripped

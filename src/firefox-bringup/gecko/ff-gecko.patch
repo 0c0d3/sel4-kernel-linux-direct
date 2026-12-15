@@ -1,0 +1,445 @@
+diff -Naur gk-pk-a/src/root_main.c gk-pk-b/src/root_main.c
+--- a/src/root_main.c	2026-12-14 09:59:03.136664932 -0300
++++ b/src/root_main.c	2026-12-14 13:42:01.484580971 -0300
+@@ -1160,9 +1160,26 @@
+ }
+ /* Resume up to nr_wake threads parked on futex word `uaddr`.  Returns the
+  * number actually resumed.  Called from futex_wake and clear_child_tid. */
+-int plat_futex_wake(struct proc *p, uint64_t uaddr, int nr_wake)
++/* ff-gecko diagnostics: chronological futex event ring (last FX_RING events),
++ * dumped once when the dispatcher detects a full stall.  op: 0x10 futex park,
++ * 0x11 park-recheck-unpark, 0x20 clear_child_tid wake, 0x100 timeout unpark,
++ * 0x101 watchdog unpark; otherwise the raw futex op (1 = WAKE, 3 = REQUEUE...). */
++#define FX_RING 1024
++struct fxev { uint32_t tid, op; uint64_t uaddr, rip; uint32_t val, cur; int32_t nreq, nwoke; uint32_t woke[4]; };
++static struct fxev fxring[FX_RING];
++static uint32_t fx_seq;
++static void fx_push(uint32_t tid, uint32_t op, uint64_t uaddr, uint64_t rip,
++                    uint32_t val, uint32_t cur, int nreq, int nwoke, const uint32_t *woke)
++{
++    struct fxev *e = &fxring[fx_seq & (FX_RING - 1)];
++    e->tid = tid; e->op = op; e->uaddr = uaddr; e->rip = rip;
++    e->val = val; e->cur = cur; e->nreq = nreq; e->nwoke = nwoke;
++    for (int i = 0; i < 4; i++) e->woke[i] = (woke && i < nwoke) ? woke[i] : 0;
++    fx_seq++;
++}
++int plat_futex_wake(struct proc *p, uint64_t uaddr, int nr_wake, int caller_tid)
+ {
+-    int n = 0;
++    int n = 0; uint32_t woke[4] = { 0, 0, 0, 0 };
+     for (int i = 0; i < MAX_THREADS && n < nr_wake; i++) {
+         struct thread *t = &threads[i];
+         /* same process: guest VAs are per-process (shared-memory futexes at
+@@ -1171,9 +1188,11 @@
+         word out[4];
+         int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+         t->park_kind = 0; t->park_deadline = 0;
+-        if (!e) n++;
++        if (!e) { if (n < 4) woke[n] = (uint32_t)t->tid; t->n_wake++; n++; }
+         plat_log("[disp] futex wake tid=%d uaddr=%lx e=%d\n", t->tid, (unsigned long)uaddr, e);
+     }
++    struct thread *ct = plat_thread_by_tid(caller_tid);
++    fx_push((uint32_t)caller_tid, 1, uaddr, ct ? ct->last_regs.rip : 0, 0, 0, nr_wake, n, woke);
+     return n;
+ }
+ 
+@@ -1259,7 +1278,8 @@
+         if (!t->used || t->park_kind != 1) continue;
+         word out[4];
+         int re = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-        t->park_kind = 0; t->park_deadline = 0;
++        fx_push((uint32_t)t->tid, 0x100, t->futex_uaddr, t->last_regs.rip, t->futex_val, 0, 0, re == 0, 0);
++        t->park_kind = 0; t->park_deadline = 0; t->n_wake_spur++;
+         plat_log("[disp] futex timeout-unpark tid=%d uaddr=%lx val=%x re=%d\n",
+                  t->tid, (unsigned long)t->futex_uaddr, t->futex_val, re);
+     }
+@@ -1282,7 +1302,8 @@
+                  t->tid, (unsigned long)t->futex_uaddr, t->futex_val, cur, gr);
+         word out[4];
+         int re = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-        t->park_kind = 0; t->park_deadline = 0;
++        fx_push((uint32_t)t->tid, 0x101, t->futex_uaddr, t->last_regs.rip, t->futex_val, cur, 0, re == 0, 0);
++        t->park_kind = 0; t->park_deadline = 0; t->n_wake_spur++;
+         if (!re) n++;
+     }
+     return n;
+@@ -1337,6 +1358,162 @@
+           } }
+     }
+ }
++/* ff-gecko: one-shot full stall dump.  Called when the dispatcher has been
++ * idle long enough that no thread can make progress on its own.  Writes
++ * everything needed to reconstruct, offline, why each thread is parked:
++ * registers, rbp chain, stack scan resolved against the filemap table, the
++ * futex objects, the filemap table and the futex event ring. */
++static int gecko_dumped;
++static void gecko_scan_thread(struct thread *t, uint64_t *pa, int npa)
++{
++    uint64_t ctx[20]; int re = -1;
++    if (t->tcb_cap) re = tcb_read_regs(t->tcb_cap, ctx, 20);
++    uint32_t cur = 0; int gr = -1;
++    if (t->park_kind == 1 && t->proc) gr = gmem_read(t->proc, t->futex_uaddr, &cur, 4);
++    plat_log("[G] T tid=%d pk=%d pipe=%u fd=%u ua=%lx val=%x cur=%x gr=%d tidaddr=%lx nw=%u nws=%u dl=%lu rd=%d\n",
++             t->tid, t->park_kind, t->park_pipe, t->park_fd, (unsigned long)t->futex_uaddr,
++             t->futex_val, cur, gr, (unsigned long)t->tid_addr, t->n_wake, t->n_wake_spur,
++             (unsigned long)t->park_deadline, re);
++    if (re) return;
++    plat_log("[G]   R rip=%lx rsp=%lx rbp=%lx rax=%lx fs=%lx gs=%lx\n",
++             ctx[0], ctx[1], ctx[9], ctx[3], ctx[18], ctx[19]);
++    if (!t->proc) return;
++    {
++        plat_log("[G]   A tid=%d", t->tid);
++        for (int i = 0; i < 20; i++) plat_log(" %lx", ctx[i]);
++        plat_log("\n");
++    }
++    /* probe every register value that could point at a pthread_mutex_t or
++       pthread_cond_t: log the words at the target so owners can be read */
++    for (int i = 0; i < 20; i++) {
++        uint64_t v = ctx[i];
++        if (v < 0x1000 || (v & 7)) continue;
++        uint32_t w[12];
++        if (gmem_read(t->proc, v, w, sizeof(w)) != (int)sizeof(w)) continue;
++        uint32_t lock = w[0], count = w[1], owner = w[2], nusers = w[3], kind = w[4];
++        if (lock <= 2 && count <= 15 && nusers <= 63 && kind <= 3 &&
++            (lock || owner || nusers || kind))
++            plat_log("[G]   V tid=%d r%d=%lx lock=%u cnt=%u owner=%u nus=%u kind=%u\n",
++                     t->tid, i, (unsigned long)v, lock, count, owner, nusers, kind);
++    }
++    /* full stack window as words: offline cross-reference of any address */
++    {
++        static uint64_t words[512];
++        int n = (int)gmem_read(t->proc, ctx[1], words, sizeof(words));
++        for (int i = 0; i < n / 8; i += 8) {
++            plat_log("[G]   Y tid=%d %d:", t->tid, i);
++            for (int j = 0; j < 8 && i + j < n / 8; j++) plat_log(" %016lx", (unsigned long)words[i + j]);
++            plat_log("\n");
++        }
++    }
++    if (t->park_kind == 3) {
++        for (int i = 0; i < (int)t->park_len && i < 16; i++) {
++            unsigned char pf[8];
++            if (gmem_read(t->proc, t->park_buf + (uint64_t)i * 8, pf, 8) != 8) break;
++            int fd = *(int32_t *)pf; short ev = *(short *)(pf + 4);
++            struct openfile *of = t->proc->fds[fd < 0 || fd >= MAX_FD ? 0 : fd];
++            plat_log("[G]   Q tid=%d pollfd[%d] fd=%d ev=%x kind=%u pipe=%u\n", t->tid, i, fd, ev,
++                     of ? of->kind : 0xffffffffu, of ? of->pipe_id : 0);
++        }
++    }
++    for (int k = 0; k < 8; k++) {
++        int idx = (t->hist_i - 1 - k + HIST_N * 2) & (HIST_N - 1);
++        if (!t->hist_nr[idx]) break;
++        plat_log("[G]   H tid=%d %d nr=%lu a1=%lx ret=%ld rip=%lx\n", t->tid, k,
++                 (unsigned long)t->hist_nr[idx], (unsigned long)t->hist_a1[idx],
++                 (long)t->hist_ret[idx], (unsigned long)t->hist_rip[idx]);
++    }
++    /* frame-pointer chain */
++    uint64_t rbp = ctx[9];
++    for (int i = 0; i < 20 && rbp; i++) {
++        uint64_t pair[2];
++        if (gmem_read(t->proc, rbp, pair, 16) != 16) break;
++        struct filemap *fm = vm_find_filemap(t->proc, pair[1]);
++        plat_log("[G]   B tid=%d %d ret=%lx fm=%d+%lx\n", t->tid, i, (unsigned long)pair[1],
++                 fm ? (int)fm->ff_id : -1, fm ? (unsigned long)(fm->file_off + (pair[1] - fm->start)) : 0);
++        if (pair[0] <= rbp || pair[0] > 0x800000000000ULL) break;
++        rbp = pair[0];
++    }
++    /* raw stack scan: code pointers (filemap hits) and references to any
++       parked futex word/page (who points at the lock/condvar) */
++    static uint64_t words[512];
++    int n = (int)gmem_read(t->proc, ctx[1], words, sizeof(words));
++    int hits = 0;
++    for (int i = 0; i < n / 8; i++) {
++        uint64_t v = words[i];
++        if (v < 0x1000) continue;
++        int pr = 0;
++        for (int j = 0; j < npa; j++)
++            if (v + 0x800 >= pa[j] && v <= pa[j] + 0x800) { pr = 1; break; }
++        struct filemap *fm = vm_find_filemap(t->proc, v);
++        if (pr)
++            plat_log("[G]   P tid=%d w%d=%lx ref\n", t->tid, i, (unsigned long)v);
++        else if (fm && hits < 28) {
++            plat_log("[G]   S tid=%d w%d=%lx fm=%d+%lx\n", t->tid, i, (unsigned long)v,
++                     (int)fm->ff_id, (unsigned long)(fm->file_off + (v - fm->start)));
++            hits++;
++        }
++    }
++}
++static void gecko_stall_dump(int why, int idle)
++{
++    if (gecko_dumped) return;
++    gecko_dumped = 1;
++    plat_log("ZM_GECKO_STALL_BEGIN why=%d loop=%lu idle=%d fxseq=%u\n",
++             why, (unsigned long)loop_iters, idle, fx_seq);
++    int nlive = 0, npark = 0;
++    uint64_t pa[64]; int npa = 0;
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used || t->state == PR_ZOMBIE) continue;
++        nlive++; if (t->park_kind) npark++;
++        if (t->park_kind == 1) {
++            int dup = 0;
++            for (int j = 0; j < npa; j++) if (pa[j] == t->futex_uaddr) dup = 1;
++            if (!dup && npa < 64) pa[npa++] = t->futex_uaddr;
++        }
++    }
++    plat_log("[G] summary live=%d parked=%d distinct_uaddr=%d loop=%lu idle=%d fxseq=%u\n",
++             nlive, npark, npa, (unsigned long)loop_iters, idle, fx_seq);
++    for (int i = 0; i < MAX_THREADS; i++)
++        if (threads[i].used && threads[i].state != PR_ZOMBIE) gecko_scan_thread(&threads[i], pa, npa);
++    /* the Firefox process (first proc with a parked main) */
++    struct proc *fp = 0;
++    for (int i = 0; i < MAX_THREADS; i++)
++        if (threads[i].used && threads[i].is_main && threads[i].park_kind && threads[i].proc && threads[i].proc->pid > 2) { fp = threads[i].proc; break; }
++    /* futex objects: 512 bytes centred on the word (enough to catch the
++       pthread_mutex_t that a condvar wait released, at either +-0x30/0x54) */
++    for (int j = 0; fp && j < npa && j < 40; j++) {
++        static unsigned char ob[512];
++        if (gmem_read(fp, pa[j] - 256, ob, sizeof(ob)) != (int)sizeof(ob)) continue;
++        plat_log("[G] O ua=%lx\n", (unsigned long)pa[j]);
++        for (int r = 0; r < 32; r++) {
++            plat_log("[G]   %lx:", (unsigned long)(pa[j] - 256 + r * 16));
++            for (int c = 0; c < 16; c++) plat_log(" %02x", ob[r * 16 + c]);
++            plat_log("\n");
++        }
++    }
++    /* filemap table */
++    if (fp) {
++        plat_log("[G] filemaps pid=%d n=%d\n", fp->pid, fp->nfilemaps);
++        for (int i = 0; i < fp->nfilemaps; i++) {
++            struct filemap *fm = &fp->filemaps[i];
++            plat_log("[G] M %d %lx-%lx off=%lx id=%d %s\n", i, (unsigned long)fm->start,
++                     (unsigned long)fm->end, (unsigned long)fm->file_off, (int)fm->ff_id, ff_fs_path(fm->ff_id));
++        }
++    }
++    /* fd table and host-side IO objects */
++    if (fp) core_gecko_io_dump(fp);
++    /* futex event ring, oldest first */
++    uint32_t lo = fx_seq > FX_RING ? fx_seq - FX_RING : 0;
++    for (uint32_t s = lo; s < fx_seq; s++) {
++        struct fxev *e = &fxring[s & (FX_RING - 1)];
++        plat_log("[G] X %u tid=%u op=%x ua=%lx rip=%lx val=%x cur=%x nreq=%d nw=%d w=%u,%u,%u,%u\n",
++                 s, e->tid, e->op, (unsigned long)e->uaddr, (unsigned long)e->rip, e->val, e->cur,
++                 e->nreq, e->nwoke, e->woke[0], e->woke[1], e->woke[2], e->woke[3]);
++    }
++    plat_log("ZM_GECKO_STALL_END\n");
++}
+ /* ff-clock: record one trap in the thread's history ring. */
+ static void hist_push(struct thread *t, uint64_t nr, uint64_t a1, long ret, uint64_t rip)
+ {
+@@ -1367,11 +1544,13 @@
+     stall_msgs++;
+     if (sig != stall_sig) { stall_sig = sig; stall_n = 0; return; }
+     stall_n++;
+-    if (stall_n == 3000 || stall_n == 12000 || (stall_n > 12000 && stall_n % 30000 == 0)) {
+-        if (stall_dumps < 30) {
+-            plat_log("[dl] stall=%d msgs=%lu used=%d\n", stall_n, (unsigned long)stall_msgs, used);
+-            dbg_threads("stall: park state unchanged", skip_tid);
+-            stall_dumps++;
++    if (stall_n == 3000 || stall_n == 30000) {
++        int big = 0;
++        for (int i = 0; i < MAX_THREADS; i++)
++            if (threads[i].used && threads[i].proc && threads[i].proc->pid > 2) big++;
++        if (big >= 5) {
++            plat_log("[dl] stall=%d msgs=%lu used=%d big=%d\n", stall_n, (unsigned long)stall_msgs, used, big);
++            gecko_stall_dump(2, 0);
+         }
+     }
+ }
+@@ -1384,7 +1563,8 @@
+         uint32_t old = 0; gmem_read(p, t->tid_addr, &old, 4);
+         uint32_t z = 0;
+         gmem_write(p, t->tid_addr, &z, 4);
+-        int nw = plat_futex_wake(t->proc, t->tid_addr, 1 << 20);
++        int nw = plat_futex_wake(t->proc, t->tid_addr, 1 << 20, t->tid);
++        fx_push((uint32_t)t->tid, 0x20, t->tid_addr, t->last_regs.rip, old, 0, 1 << 20, nw, 0);
+         plat_log("[disp] thread exit tid=%d tid_addr=%lx old=%x woke=%d\n",
+                  t->tid, (unsigned long)t->tid_addr, old, nw);
+         t->tid_addr = 0;
+@@ -2448,6 +2628,21 @@
+              p->npages, holes, swapped, spans, by[PG_ELF], by[PG_STACK], by[PG_HEAP], by[PG_MMAP], by[PG_IPC], by[PG_ZERO], by[PG_FILE],
+              pts, slot_cursor, slot_free_n, p->mmap_cursor,
+              promo_ok, promo_try, promo_fail[0], promo_fail[1], promo_fail[2], promo_fail[3], promo_fail[4], promo_fail[5], promo_absorb);
++    /* ff-gecko: cap census over every owner, to see where the 8192 root-CNode
++       slots go when allocation fails. */
++    {
++        int pg = 0, pt = 0, tcb = 0, pcp = 0;
++        for (int i = 0; i < MAX_PROC; i++) {
++            struct proc *q = &procs[i];
++            if (!q->used) continue;
++            for (int j = 0; j < q->npages; j++) { struct pageent *e = &q->pages[j]; if (e->kind != PG_SWAP && e->frame_cap) pg++; }
++            for (int j = 0; j < q->nptcache; j++) if (q->ptcache[j].used) pt++;
++            if (q->tcb_cap) pcp++; if (q->cnode_cap) pcp++; if (q->pml4_cap) pcp++; if (q->ipc_frame_cap) pcp++;
++        }
++        for (int i = 0; i < MAX_THREADS; i++) if (threads[i].used && threads[i].tcb_cap) tcb++;
++        plat_log("[pstat2] pagecaps=%d ptcaps=%d tcbcaps=%d proccaps=%d shm=%d untyped=%d cursor=%lu free_n=%d swap_used=%d npage_slots=%d\n",
++                 pg, pt, tcb, pcp, shm_n, nuts, slot_cursor, slot_free_n, swap_used, (int)(bi->empty.end - bi->empty.start));
++    }
+ }
+ static int alloc_object_evict(struct proc *p, word type, word size_bits, word *slot)
+ {
+@@ -4047,17 +4242,22 @@
+             idle_iters++;
+             plat_serial_drain();
+             service_parks();
+-            if (idle_iters == 300 && !idle_unparked) { idle_unparked = 1; futex_timeout_unpark(); }
+-            if ((idle_iters == 200 || idle_iters == 1000 || idle_iters == 5000 ||
+-                 (idle_iters > 5000 && idle_iters % 20000 == 0)) && idle_ep_dumps < 6) {
+-                int nlive = 0, npark = 0;
++            /* ff-gecko: the ff-clock watchdog/idle-timeout force-unparked every
++               futex waiter, which hid the real stall behind spurious wakes.
++               This boot only observes: dump once when every live thread is
++               parked (or after a long idle with a runnable-but-silent thread). */
++            {
++                int nlive = 0, npark = 0, ndead = 0;
+                 for (int i = 0; i < MAX_THREADS; i++) {
+                     struct thread *t = &threads[i];
+                     if (!t->used || t->state == PR_ZOMBIE) continue;
+                     nlive++; if (t->park_kind) npark++;
++                    if (t->park_kind && t->park_deadline) ndead++;
+                 }
+-                if (idle_prints < 24) { plat_log("[dl] idle=%d live=%d parked=%d\n", idle_iters, nlive, npark); idle_prints++; }
+-                if (npark) { dbg_threads("idle with parked threads", -1); idle_ep_dumps++; }
++                if (idle_iters == 200 || idle_iters == 1000)
++                    plat_log("[dl] idle=%d live=%d parked=%d deadlines=%d\n", idle_iters, nlive, npark, ndead);
++                if (!gecko_dumped && ((npark == nlive && nlive > 0 && ndead == 0 && idle_iters >= 5000) || idle_iters >= 20000))
++                    gecko_stall_dump(0, idle_iters);
+             }
+             plat_yield();
+         }
+@@ -4077,10 +4277,12 @@
+         stall_check(ft->tid);
+         if ((loop_iters & 255) == 0) reap_zombie_threads(ft->tid);
+         if ((loop_iters % 30000) == 0) {
++#if 0 /* ff-gecko diagnostic boot: do not force-unpark; observe the pristine stall */
+             int nwd = lm_watchdog_unpark();
+             plat_log("[dl] watchdog iter=%lu unparked=%d\n", (unsigned long)loop_iters, nwd);
++#endif
+         }
+-        int lm_trace = (loop_iters > 120000);
++        int lm_trace = 0; /* ff-gecko: per-trap trace flood disabled */
+         if ((loop_iters % 20000) == 0 && periodic_dumps < 12) {
+             int nlive = 0, npark = 0;
+             for (int i = 0; i < MAX_THREADS; i++) {
+@@ -4221,6 +4423,9 @@
+                         }
+                     } }
+                     if (ready) plat_log("[disp] futex unpark tid=%d uaddr=%lx val=%u cur=%x suspend=%d\n", ft->tid, (unsigned long)ft->futex_uaddr, (unsigned)ft->futex_val, cur, se);
++                    { uint32_t wt = (uint32_t)ft->tid;
++                      fx_push((uint32_t)ft->tid, ready ? 0x11 : 0x10, ft->futex_uaddr, ft->last_regs.rip,
++                              ft->futex_val, cur, 0, ready ? 1 : 0, ready ? &wt : 0); }
+                 } else if (ft->park_kind == 2) {
+                     long res = 0;
+                     if (plat_pipe_complete(ft, &res)) {
+diff -Naur gk-pk-a/src/syscall_core.c gk-pk-b/src/syscall_core.c
+--- a/src/syscall_core.c	2026-12-14 09:33:27.688697071 -0300
++++ b/src/syscall_core.c	2026-12-14 13:41:54.546247709 -0300
+@@ -921,6 +921,10 @@
+ static int epoll_scan(struct proc *p, int id, uint64_t evptr, int maxev)
+ {
+     int count = 0;
++    /* ff-gecko: a readiness probe (no output buffer) must scan the whole set;
++       callers pass maxev=0 with evptr=0, which used to skip the loop entirely
++       and made a parked epoll_wait invisible to service_parks. */
++    if (!evptr) maxev = epolls[id].n;
+     for (int i = 0; i < epolls[id].n && count < maxev; i++) {
+         int fd = epolls[id].fds[i]; struct openfile *f = fd_get(p, fd);
+         int ready = 0; uint32_t sock_ev = 0;
+@@ -939,9 +943,12 @@
+                 plat_log("[epoll] ev id=%d fd=%d kind=%d ev=%x data=%lx n=%lu\n", id, fd,
+                          f ? f->kind : 0xffffffffu, oev, (unsigned long)odata, (unsigned long)nev); nev++; }
+             if (evptr) {
+-                unsigned char ev[16]; xs_memset(ev, 0, sizeof(ev));
+-                *(uint32_t *)ev = oev; *(uint64_t *)(ev + 8) = odata;
+-                if (gmem_write(p, evptr + (uint64_t)count * 16, ev, 16) < 0) return count ? count : -ERR_FAULT;
++                /* Linux struct epoll_event is packed: u32 events @0, u64 data @4,
++                   stride 12.  Writing 16-byte entries with data @8 made the
++                   guest read data=0 and never dispatch the ready source. */
++                unsigned char ev[12]; xs_memset(ev, 0, sizeof(ev));
++                *(uint32_t *)ev = oev; *(uint64_t *)(ev + 4) = odata;
++                if (gmem_write(p, evptr + (uint64_t)count * 12, ev, 12) < 0) return count ? count : -ERR_FAULT;
+             }
+             count++;
+         }
+@@ -4693,7 +4700,7 @@
+ 
+         if (op == 1 || op == 10) { /* WAKE / WAKE_BITSET */
+ 
+-            int n = plat_futex_wake(p, uaddr, op == 10 ? (1 << 20) : (int)a3);
++            int n = plat_futex_wake(p, uaddr, op == 10 ? (1 << 20) : (int)a3, t->tid);
+ 
+             plat_log("[futex] wake tid=%d uaddr=%lx nr=%d -> %d\n", t->tid, uaddr, (int)a3, n);
+ 
+@@ -4704,7 +4711,7 @@
+         if (op == 2 || op == 11) return 0; /* FD */
+ 
+         if (op == 3 || op == 4 || op == 5) { /* REQUEUE / CMP_REQUEUE: wake instead of moving */
+-            int n = plat_futex_wake(p, uaddr, 1 << 20);
++            int n = plat_futex_wake(p, uaddr, 1 << 20, t->tid);
+             plat_log("[futex] requeue-op tid=%d uaddr=%lx op=%d -> woke=%d\n", t->tid, uaddr, op, n);
+             return n;
+         }
+@@ -5301,3 +5308,35 @@
+     return enosys_ret(p, nr);
+ 
+ }
++
++/* ff-gecko diagnostics: dump the guest fd table and the host-side IO objects
++ * (pipes, eventfds, epoll sets) at stall time, so every parked read/poll can
++ * be matched against the object state that should have woken it. */
++void core_gecko_io_dump(struct proc *p)
++{
++    plat_log("[G] G fdtable pid=%d fd_max=%d\n", p->pid, p->fd_max);
++    for (int i = 0; i <= p->fd_max && i < MAX_FD; i++) {
++        struct openfile *of = p->fds[i];
++        if (!of) continue;
++        plat_log("[G] G fd=%d kind=%u flags=%x ref=%u pipe=%u pos=%lu\n",
++                 i, of->kind, of->flags, of->refcount, of->pipe_id, (unsigned long)of->pos);
++    }
++    for (int i = 0; i < MAX_PIPES; i++) {
++        struct pipeobj *pp = &pipes[i];
++        if (!pp->used) continue;
++        plat_log("[G] G pipe=%d used=%d r=%d w=%d count=%u rpos=%u wpos=%u\n",
++                 i, pp->used, pp->readers, pp->writers, pp->count, pp->rpos, pp->wpos);
++    }
++    for (int i = 0; i < MAX_EVENTFDS; i++) {
++        struct eventfd_obj *ef = &eventfds[i];
++        if (!ef->used) continue;
++        plat_log("[G] G eventfd=%d used=%d counter=%lu flags=%u\n",
++                 i, ef->used, (unsigned long)ef->counter, ef->flags);
++    }
++    for (int i = 0; i < 16; i++) {
++        if (!epolls[i].used) continue;
++        plat_log("[G] G epoll=%d n=%d", i, epolls[i].n);
++        for (int j = 0; j < epolls[i].n; j++) plat_log(" fd%d=%x", epolls[i].fds[j], epolls[i].events[j]);
++        plat_log("\n");
++    }
++}
+diff -Naur gk-pk-a/src/syscall_core.h gk-pk-b/src/syscall_core.h
+--- a/src/syscall_core.h	2026-12-14 09:20:05.165476931 -0300
++++ b/src/syscall_core.h	2026-12-14 13:41:54.545247716 -0300
+@@ -213,6 +213,10 @@
+      * futex timed wait, timed poll, nanosleep, or 0 = no timeout. */
+     uint64_t park_deadline;
+     uint64_t park_aux;   /* ff-clock: rusage pointer for wait4 parking */
++    /* ff-gecko: number of real FUTEX_WAKE resumes delivered to this thread
++     * (watchdog/timeout spurious wakes are counted separately). */
++    uint32_t n_wake;
++    uint32_t n_wake_spur;
+     /* deadlock diagnostics: initial context written at thread start, so a
+      * dump can tell "never ran" (regs unchanged) from "stuck at rip". */
+     uint64_t start_rip, start_rsp;
+@@ -230,12 +234,13 @@
+ extern struct thread threads[MAX_THREADS];
+ struct thread *plat_thread_by_tid(int tid);
+ /* futex parking helpers (root_main.c): wake returns #threads resumed */
+-int  plat_futex_wake(struct proc *p, uint64_t uaddr, int nr_wake);
++int  plat_futex_wake(struct proc *p, uint64_t uaddr, int nr_wake, int caller_tid);
+ int  plat_pipe_wake(uint32_t pipe_id);
+ int  plat_pipe_ready(uint32_t pipe_id);
+ int  plat_pipe_complete(struct thread *t, long *res);
+ int  plat_poll_ready(struct thread *t);
+ int  plat_thread_count_alive(struct proc *p);
++void core_gecko_io_dump(struct proc *p);
+ int  plat_thread_exit(struct proc *p, struct thread *t, int status);
+ void plat_thread_group_exit(struct proc *p, int status);
+ /* seccomp helpers (syscall_core.c): inherit copies the caller's filter

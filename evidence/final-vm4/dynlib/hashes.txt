@@ -1,0 +1,33 @@
+# ff-dynlib evidence hashes (2026-12-12T20:46Z)
+
+## inputs
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+bb5d278948587e920c635e0174cb08f45293e069d74b2b3d6e4068c35a79a51e  /tmp/opencode/sel4-direct7/ff-fs/work/img/firefox.img
+
+## deliverables
+e445984253d45bd475dd5d8a97dd7e16e0e5dae955d0bf15fa244a01da374ddd  src/firefox-bringup/dynlib/ff-dynlib.patch
+9b1be8dc15464d9ed6f2fb190ff58d45d79052033942477d9ea724e73e9510bb  src/firefox-bringup/dynlib/fsmap.c
+07b1b47d92c668cd8c07d42b468a17aa83f1a73c5a98f7b7838b4850197b891a  src/firefox-bringup/dynlib/t1.c
+c20b22b41c2e894a9f62aab64a33bbe97767b57c34d120ef3ca809d453c9f642  src/firefox-bringup/dynlib/t2.cpp
+ed3664e1eea3edc1d5679949863d1a4bb1e0fcc144ac47b5946a6fe5c50415ae  src/firefox-bringup/dynlib/drive_dynlib.py
+b24293268fdf87bd82891ee11093cf6fbd1f86b7146cb548c05ad5b748d80f32  src/firefox-bringup/dynlib/run_qemu_dynlib.sh
+
+## final root task (boot14, reproducible from ff-dynlib.patch)
+c007192be470261cda94e78ce3be4874b9fb66ec45210f2fd66aab0129db4324  /tmp/opencode/sel4-direct7/ff-dynlib/dispatcher/out/root-task.elf
+c007192be470261cda94e78ce3be4874b9fb66ec45210f2fd66aab0129db4324  /tmp/opencode/sel4-direct7/ff-dynlib-repro/work/proj/out/root-task.elf
+
+## serial logs
+059d8899c26a0d9435d8981d703e037a525c1a53815ddd2a1e75f3262bd3e92f  evidence/final-vm4/dynlib/logs/boot10-final.log
+dc6621f670d10aa33d7c420e9a800c016d20ebc7e9033a4119031dbfc6fbe209  evidence/final-vm4/dynlib/logs/boot11-generic-apps.log
+a2487589358faf2af03de43e2dfffbb30d43c02943ed0efc8750288a81953635  evidence/final-vm4/dynlib/logs/boot12-largepages.log
+4949dcb542c392d1aa2a100f98c0ca8bf5a0504594a0aa40aeb4d84b0246e437  evidence/final-vm4/dynlib/logs/boot13-gmem-guard.log
+51ae3407ce573ceb659e7bd0a84b98733962462ddf50d1211b417cb2e3493874  evidence/final-vm4/dynlib/logs/boot14-final.log
+3db1fbe31f1e0b8087f1e3c9d6f7aab5f6b901097f6a71d284e58926a27ff25f  evidence/final-vm4/dynlib/logs/boot1-fffs-port.log
+8e87e8e77dd2ef98ad9c40342f053638f79cba2d3f722f9549482b9afa3f2b89  evidence/final-vm4/dynlib/logs/boot2-filemmap-firefox.log
+23f99cd0795386ad608290f3c706b1248288adf6c837ecbca1d487d96c54b836  evidence/final-vm4/dynlib/logs/boot3-ldso-list-libxul.log
+67f599620ada0af162449bf81c893bce27240526a4328a5b5aeaf45320cac562  evidence/final-vm4/dynlib/logs/boot4-ldso-preload-trace-libxul.log
+639f51b0ac758e4c952a48e1a473c5a7f360922b35ff97465291ee2ab19a407a  evidence/final-vm4/dynlib/logs/boot5-ldso-preload-trace-libxul-2.log
+d2e82ffd5938573a4b401b2ef9d4080d37224b5c5ee02e5f6cded6784cf13223  evidence/final-vm4/dynlib/logs/boot6-ldso-preload-trace-lazy-anon.log
+7810bdc31fced262e99f3166c62e2a94e8d6ce0ea35eb276af058f11110dfac0  evidence/final-vm4/dynlib/logs/boot7-fsmap-firefox.log
+2e00cf7d09d68f30060dbc35e300481ece0703500008981041e6bdceb6cd6588  evidence/final-vm4/dynlib/logs/boot8-hello-futex-diag.log
+059d8899c26a0d9435d8981d703e037a525c1a53815ddd2a1e75f3262bd3e92f  evidence/final-vm4/dynlib/logs/boot9-hello-diag.log

@@ -1,0 +1,1049 @@
+diff -ruN -x work -x build -x out ff-bpf-base/guest/seccomp_test.c ff-bpf/guest/seccomp_test.c
+--- ff-bpf-base/guest/seccomp_test.c	1969-12-31 21:00:00.000000000 -0300
++++ ff-bpf/guest/seccomp_test.c	2026-12-12 15:45:52.938406646 -0300
+@@ -0,0 +1,453 @@
++/* seccomp_test.c -- seccomp-BPF actions on the seL4 Linux personality.
++ *
++ * Every filter runs in a forked child so the parent test harness stays
++ * unfiltered; the parent prints the OK marker after reaping the child.
++ * Build: gcc -O2 -static -no-pie -pthread -o seccomp_test seccomp_test.c
++ */
++#define _GNU_SOURCE
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <errno.h>
++#include <signal.h>
++#include <stdint.h>
++#include <stddef.h>
++#include <sys/wait.h>
++#include <sys/prctl.h>
++#include <sys/syscall.h>
++#include <pthread.h>
++#include <linux/filter.h>
++#include <linux/seccomp.h>
++#include <linux/audit.h>
++
++static void say(const char *s) { (void)!write(1, s, strlen(s)); }
++/* glibc's getpid wrapper is an "infallible" syscall: it does not set errno,
++ * so go through syscall() (which does) to observe negative returns. */
++static long sc_getpid(void) { return syscall(SYS_getpid); }
++static long sc_getppid(void) { return syscall(SYS_getppid); }
++static void esay(const char *s) { (void)!write(2, s, strlen(s)); }
++
++/* install: PR_SET_NO_NEW_PRIVS then seccomp(SET_MODE_FILTER, 0, prog) */
++static int install(struct sock_filter *f, unsigned n)
++{
++    struct sock_fprog prog = { .len = (unsigned short)n, .filter = f };
++    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return -1;
++    return (int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog);
++}
++
++/* ---- filters ---- */
++/* A: default ALLOW, getpid -> ERRNO(EPERM) */
++static struct sock_filter filt_getpid_errno[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getpid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* B: arch guard (wrong arch -> KILL_PROCESS), write(fd==1) -> ERRNO(EPERM) */
++static struct sock_filter filt_arch_arg[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_write, 0, 3),
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* C/ckill: getppid -> KILL_PROCESS (SIGSYS) */
++static struct sock_filter filt_getppid_kill[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* KT: getppid -> KILL_THREAD */
++static struct sock_filter filt_getppid_kthread[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_THREAD),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* D: getppid -> LOG (allowed, logged by the dispatcher) */
++static struct sock_filter filt_getppid_log[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_LOG),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* TR: getppid -> TRAP (SIGSYS; handler delivery unsupported -> fatal) */
++static struct sock_filter filt_getppid_trap[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* TR: getppid -> TRACE (no tracer -> ENOSYS) and UNK: unknown action */
++static struct sock_filter filt_getppid_trace[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRACE),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++static struct sock_filter filt_getppid_unknown[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getppid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, 0x00010000),          /* unknown action */
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* second getpid filter: same action class, different data (stacking) */
++static struct sock_filter filt_getpid_errno2[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_getpid, 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA)),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++/* LEN: A = sizeof(seccomp_data) must be 64 */
++static struct sock_filter filt_len[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_LEN, 0),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)sizeof(struct seccomp_data), 0, 1),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++};
++/* ALU: for getpid(39) run the whole ALU chain, result must be 0; any other
++ * syscall is allowed.  Exercises LSH RSH ADD SUB MUL DIV MOD OR AND XOR NEG. */
++static struct sock_filter filt_alu[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_STMT(BPF_ALU | BPF_LSH | BPF_K, 1),
++    BPF_STMT(BPF_ALU | BPF_RSH | BPF_K, 1),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 39, 0, 10),   /* not getpid -> 14 ALLOW */
++    BPF_STMT(BPF_ALU | BPF_ADD | BPF_K, 1),
++    BPF_STMT(BPF_ALU | BPF_SUB | BPF_K, 1),
++    BPF_STMT(BPF_ALU | BPF_MUL | BPF_K, 2),
++    BPF_STMT(BPF_ALU | BPF_DIV | BPF_K, 2),
++    BPF_STMT(BPF_ALU | BPF_MOD | BPF_K, 40),
++    BPF_STMT(BPF_ALU | BPF_OR  | BPF_K, 0x100),
++    BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xff),
++    BPF_STMT(BPF_ALU | BPF_XOR | BPF_K, 0x27),
++    BPF_STMT(BPF_ALU | BPF_NEG, 0),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),     /* != 0 -> 15 KILL */
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++};
++/* JMP: for getpid exercise JGT/JGE/JSET (all must take jt); else ALLOW. */
++static struct sock_filter filt_jmp[] = {
++    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
++    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 39, 0, 5),    /* not getpid -> 7 ALLOW */
++    BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, 38, 0, 3),    /* 39 > 38 -> 3 else 6 KILL */
++    BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 39, 0, 2),    /* 39 >= 39 -> 4 else 6 KILL */
++    BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 1, 0, 1),    /* 39 & 1 -> 5 else 6 KILL */
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
++    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++};
++#define NFILT(f) ((unsigned)(sizeof(f) / sizeof(f[0])))
++
++static int wait_ok(pid_t pid, int want_sig)
++{
++    int st = 0;
++    pid_t r;
++    if (pid < 0) { printf("bad fork %d\n", (int)pid); return 0; }
++    /* the personality's wait4 returns EINTR after its yield budget */
++    do { r = waitpid(pid, &st, 0); } while (r == -1 && errno == EINTR);
++    if (r != pid) { printf("wait failed pid=%d r=%d errno=%d\n", (int)pid, (int)r, errno); return 0; }
++    if (want_sig) return WIFSIGNALED(st) && WTERMSIG(st) == want_sig;
++    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
++}
++
++/* ---- SECCOMP_INVALID_OK: EACCES without NNP; EINVAL for malformed filters ---- */
++static void test_invalid(void)
++{
++    int ok = 1;
++    struct sock_filter badjump[] = {
++        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
++        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 200),   /* jf out of range */
++        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
++    };
++    struct sock_fprog pg = { .len = 3, .filter = badjump };
++    errno = 0;
++    long r = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &pg);
++    if (!(r == -1 && errno == EACCES)) { printf("invalid/nonnp r=%ld errno=%d want EACCES\n", r, errno); ok = 0; }
++
++    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) { printf("NNP failed\n"); ok = 0; }
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &pg);
++    if (!(r == -1 && errno == EINVAL)) { printf("invalid/jump r=%ld errno=%d want EINVAL\n", r, errno); ok = 0; }
++
++    struct sock_filter noret[] = { BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0) };
++    struct sock_fprog pg2 = { .len = 1, .filter = noret };
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &pg2);
++    if (!(r == -1 && errno == EINVAL)) { printf("invalid/noret r=%ld errno=%d want EINVAL\n", r, errno); ok = 0; }
++
++    struct sock_filter badop[] = { BPF_STMT(0xff, 0), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW) };
++    struct sock_fprog pg3 = { .len = 2, .filter = badop };
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &pg3);
++    if (!(r == -1 && errno == EINVAL)) { printf("invalid/op r=%ld errno=%d want EINVAL\n", r, errno); ok = 0; }
++
++    uint32_t act = SECCOMP_RET_ERRNO;
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &act);
++    if (r != 0) { printf("action-avail errno=%d\n", errno); ok = 0; }
++    act = 0x12345000;
++    errno = 0; r = syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &act);
++    if (!(r == -1 && errno == EOPNOTSUPP)) { printf("action-unknown r=%ld errno=%d want EOPNOTSUPP\n", r, errno); ok = 0; }
++
++    if (ok) say("SECCOMP_INVALID_OK\n");
++}
++
++/* ---- A ---- */
++static void child_a(void)
++{
++    if (install(filt_getpid_errno, NFILT(filt_getpid_errno)) < 0) _exit(2);
++    errno = 0;
++    long r = sc_getpid();
++    if (!(r == -1 && errno == EPERM)) { printf("A getpid r=%ld errno=%d\n", r, errno); _exit(3); }
++    errno = 0;
++    long pp = sc_getppid();                    /* other syscalls keep working */
++    if (pp <= 0) { printf("A getppid r=%ld errno=%d\n", pp, errno); _exit(4); }
++    { const char *m = "A: write works under ERRNO filter\n";
++      if (write(1, m, strlen(m)) != (ssize_t)strlen(m)) _exit(5); }
++    _exit(0);
++}
++static void test_a(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) child_a();
++    if (wait_ok(pid, 0)) say("SECCOMP_A_OK\n");
++}
++
++/* ---- B ---- */
++static void child_b(void)
++{
++    if (install(filt_arch_arg, NFILT(filt_arch_arg)) < 0) _exit(2);
++    errno = 0;
++    ssize_t w = write(1, "x", 1);                /* fd 1 valid, filter says EPERM */
++    if (!(w == -1 && errno == EPERM)) { printf("B write(1) w=%ld errno=%d\n", (long)w, errno); _exit(3); }
++    { const char *m = "B: write(1)->EPERM by filter, write(2) works\n";
++      if (write(2, m, strlen(m)) != (ssize_t)strlen(m)) _exit(4); }
++    _exit(0);
++}
++static void test_b(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) child_b();
++    if (wait_ok(pid, 0)) say("SECCOMP_B_OK\n");
++}
++
++/* ---- C: KILL_PROCESS ---- */
++static void test_kill(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_kill, NFILT(filt_getppid_kill)) < 0) _exit(2);
++        getppid();                              /* never returns */
++        _exit(5);
++    }
++    if (wait_ok(pid, SIGSYS)) say("SECCOMP_C_OK\n");
++}
++
++/* ---- KT: KILL_THREAD (single thread -> process dies) ---- */
++static void test_kill_thread(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_kthread, NFILT(filt_getppid_kthread)) < 0) _exit(2);
++        getppid();
++        _exit(5);
++    }
++    if (wait_ok(pid, SIGSYS)) say("SECCOMP_KT_OK\n");
++}
++
++/* ---- TRAP ---- */
++static void test_trap(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_trap, NFILT(filt_getppid_trap)) < 0) _exit(2);
++        getppid();
++        _exit(5);
++    }
++    if (wait_ok(pid, SIGSYS)) say("SECCOMP_TRAP_OK\n");
++}
++
++/* ---- LOG ---- */
++static void test_log(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_log, NFILT(filt_getppid_log)) < 0) _exit(2);
++        if (sc_getppid() <= 0) _exit(3);         /* allowed */
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_LOG_OK\n");
++}
++
++/* ---- TRACE without tracer -> ENOSYS ---- */
++static void test_trace(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_trace, NFILT(filt_getppid_trace)) < 0) _exit(2);
++        errno = 0;
++        if (!(sc_getppid() == -1 && errno == ENOSYS)) _exit(3);
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_TRACE_OK\n");
++}
++
++/* ---- unknown action -> KILL_PROCESS ---- */
++static void test_unknown(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getppid_unknown, NFILT(filt_getppid_unknown)) < 0) _exit(2);
++        sc_getppid();
++        _exit(5);
++    }
++    if (wait_ok(pid, SIGSYS)) say("SECCOMP_UNK_OK\n");
++}
++
++/* ---- stacking: newest filter wins for equal action precedence ---- */
++static void test_stack(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getpid_errno, NFILT(filt_getpid_errno)) < 0) _exit(2);
++        if (install(filt_getpid_errno2, NFILT(filt_getpid_errno2)) < 0) _exit(3);
++        errno = 0;
++        if (!(sc_getpid() == -1 && errno == EACCES)) _exit(4);
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_STACK_OK\n");
++}
++
++/* ---- LEN / ALU / JMP interpreter coverage ---- */
++static void test_len(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_len, NFILT(filt_len)) < 0) _exit(2);
++        if (sc_getpid() <= 0) _exit(3);
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_LEN_OK\n");
++}
++static void test_alu(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_alu, NFILT(filt_alu)) < 0) _exit(2);
++        if (sc_getpid() <= 0) _exit(3);           /* runs the ALU chain */
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_ALU_OK\n");
++}
++static void test_jmp(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_jmp, NFILT(filt_jmp)) < 0) _exit(2);
++        if (sc_getpid() <= 0) _exit(3);           /* runs JGT/JGE/JSET */
++        _exit(0);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_JMP_OK\n");
++}
++
++/* ---- PRCTL: PR_SET_SECCOMP(FILTER) route + fork inheritance ---- */
++static void test_prctl(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        struct sock_fprog prog = { .len = (unsigned short)NFILT(filt_getpid_errno), .filter = filt_getpid_errno };
++        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(2);
++        if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0) _exit(3);
++        errno = 0;
++        if (!(sc_getpid() == -1 && errno == EPERM)) _exit(4);
++        pid_t g = fork();                        /* child inherits the stack */
++        if (g == 0) {
++            errno = 0;
++            _exit((sc_getpid() == -1 && errno == EPERM) ? 0 : 5);
++        }
++        int gs = 0, gr;
++        do { gr = waitpid(g, &gs, 0); } while (gr == -1 && errno == EINTR);
++        if (gr != g) _exit(6);
++        _exit(WIFEXITED(gs) ? WEXITSTATUS(gs) : 7);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_PRCTL_OK\n");
++}
++
++/* ---- T: a filter installed in one thread does not affect another ---- */
++static volatile int thr_seen;
++static void *thr_worker(void *arg)
++{
++    (void)arg;
++    if (install(filt_getpid_errno, NFILT(filt_getpid_errno)) < 0) { thr_seen = -1; return NULL; }
++    errno = 0;
++    long r = sc_getpid();
++    thr_seen = (r == -1 && errno == EPERM) ? 1 : (-(int)errno);
++    return NULL;
++}
++static void test_thread_isolate(void)
++{
++    pthread_t th;
++    thr_seen = 0;
++    if (pthread_create(&th, NULL, thr_worker, NULL) != 0) { esay("T create failed\n"); return; }
++    pthread_join(th, NULL);
++    errno = 0;
++    long m = sc_getpid();                       /* main thread: unaffected */
++    if (thr_seen == 1 && m > 0) say("SECCOMP_T_OK\n");
++    else printf("T worker=%d main=%ld errno=%d\n", thr_seen, m, errno);
++}
++
++/* ---- T2: CLONE_THREAD inherits the caller's filter stack ---- */
++static volatile int thr_inh;
++static void *thr_inh_worker(void *arg)
++{
++    (void)arg;
++    errno = 0;
++    long r = sc_getpid();
++    thr_inh = (r == -1 && errno == EPERM) ? 1 : (-(int)errno);
++    return NULL;
++}
++static void test_thread_inherit(void)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        if (install(filt_getpid_errno, NFILT(filt_getpid_errno)) < 0) _exit(2);
++        pthread_t th;
++        thr_inh = 0;
++        if (pthread_create(&th, NULL, thr_inh_worker, NULL) != 0) _exit(3);
++        pthread_join(th, NULL);
++        _exit(thr_inh == 1 ? 0 : 4);
++    }
++    if (wait_ok(pid, 0)) say("SECCOMP_T2_OK\n");
++}
++
++int main(int argc, char **argv)
++{
++    setvbuf(stdout, NULL, _IONBF, 0);
++    if (argc > 1 && strcmp(argv[1], "ckill") == 0) {
++        say("CKILL_START\n");
++        if (install(filt_getppid_kill, NFILT(filt_getppid_kill)) < 0) _exit(2);
++        getppid();                              /* process dies -> shell sees 159 */
++        _exit(0);
++    }
++    say("SECCOMP_TEST_START\n");
++    test_invalid();
++    test_a();
++    test_b();
++    test_kill();
++    test_kill_thread();
++    test_trap();
++    test_log();
++    test_trace();
++    test_unknown();
++    test_stack();
++    test_len();
++    test_alu();
++    test_jmp();
++    test_prctl();
++    test_thread_isolate();
++    test_thread_inherit();
++    say("SECCOMP_ALL_DONE\n");
++    return 0;
++}
+diff -ruN -x work -x build -x out ff-bpf-base/prepare_rootfs.sh ff-bpf/prepare_rootfs.sh
+--- ff-bpf-base/prepare_rootfs.sh	2026-12-12 14:34:03.778228958 -0300
++++ ff-bpf/prepare_rootfs.sh	2026-12-12 15:25:49.336240690 -0300
+@@ -17,6 +17,8 @@
+ gcc -O2 -static -no-pie -o "$DEST/bin/pthread_test_static" "$HERE/guest/pthread_test.c"
+ gcc -O2 -static -no-pie -o "$DEST/bin/clone3_direct" "$HERE/guest/clone3_direct.c"
+ gcc -O2 -pthread -o "$DEST/bin/futex_multi" "$HERE/guest/futex_multi.c"
++# seccomp-BPF action test (static: raw syscalls + pthread + fork/wait)
++gcc -O2 -static -no-pie -pthread -o "$DEST/bin/seccomp_test" "$HERE/guest/seccomp_test.c"
+ mkdir -p "$DEST/lib/x86_64-linux-gnu" "$DEST/lib64" "$DEST/usr/lib/x86_64-linux-gnu"
+ cp -L /lib/x86_64-linux-gnu/libc.so.6 "$DEST/lib/x86_64-linux-gnu/libc.so.6"
+ cp -L /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 "$DEST/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+diff -ruN -x work -x build -x out ff-bpf-base/README.md ff-bpf/README.md
+--- ff-bpf-base/README.md	2026-12-12 14:42:00.949783736 -0300
++++ ff-bpf/README.md	2026-12-12 15:43:31.072154541 -0300
+@@ -1,3 +1,9 @@
++# ff-bpf — seccomp-BPF real sobre la personality seL4
++
++Este árbol es el base ff-threads (hilos reales) + **seccomp(2) con intérprete
++cBPF y aplicación en el despacho de syscalls**. Ver `## seccomp-BPF (ff-bpf)`
++al final.
++
+ # ff-threads — hilos Linux reales (CLONE_THREAD) sobre la personality seL4
+ 
+ Base: W1 (`src/dynamic-loader/seL4-integration/`) sin cambios de F4/F2 kernel.
+@@ -47,7 +53,7 @@
+ | `CLONE_*` de hilos | Whitelist: VM, FS, FILES, SIGHAND, THREAD, SYSVSEM, SETTLS, PARENT_SETTID, CHILD_CLEARTID, CHILD_SETTID. Otros flags → ENOSYS. `exit_signal` se ignora. |
+ | `execve` con más de un hilo | No mata los otros hilos (limitación); el uso actual es desde el hilo principal. |
+ | Señales | Modelo previo (sin entrega real de handlers); un VMFault/UserException en un hilo mata el proceso por default (SIGSEGV). |
+-| `seccomp(2)` / `prctl(PR_SET_SECCOMP)` | Devuelven 0 **sin instalar filtro BPF**; no hay aislamiento de sandbox. |
++| `seccomp(2)` / `prctl(PR_SET_SECCOMP)` | **ff-bpf**: filtro cBPF real, por hilo, evaluado antes de cada syscall (ver sección final). |
+ | `socketpair(2)` | Aproximado a un pipe unidireccional (fd[0] lee, fd[1] escribe). `socket/connect/...` siguen ENOSYS. |
+ | `rseq` | Registro aceptado y struct zeroed; no hay rseq real por CPU. |
+ | `prctl` | Opciones conocidas de Firefox con valores sensatos (`PR_CAPBSET_READ=1`, GET writes 0/50000, SET no-ops); opciones desconocidas ≤ lo listado devuelven 0; resto EINVAL. |
+@@ -60,8 +66,8 @@
+ |---|---|
+ | `src/syscall_core.h` | `struct thread`, `MAX_THREADS`, `ACT_THREAD_EXIT`, firmas con hilo, helpers de futex/exit. |
+ | `src/root_main.c` | tabla de hilos, TCB por hilo en el fault loop, `plat_thread_create`, parking futex, exit por hilo/grupo, teardown multi-TCB, mmap lazy + gmem demand. |
+-| `src/syscall_core.c` | `clone/clone3` con CLONE_THREAD, `gettid`/`set_tid_address`/`arch_prctl`/`tgkill` por hilo, `futex` con parking, `do_exit` hilo vs grupo, `prctl` extendido, `seccomp` stub, `socketpair` pipe. |
+-| `src/gen_ramfs.py` | embebe los tests de hilos (`pthread_test`, `pthread_test_static`, `clone3_direct`, `futex_multi`). |
++| `src/syscall_core.c` | `clone/clone3` con CLONE_THREAD, `gettid`/`set_tid_address`/`arch_prctl`/`tgkill` por hilo, `futex` con parking, `do_exit` hilo vs grupo, `prctl` extendido, **seccomp cBPF real** (intérprete + acciones), `socketpair` pipe. |
++| `src/gen_ramfs.py` | embebe los tests de hilos (`pthread_test`, `pthread_test_static`, `clone3_direct`, `futex_multi`) y `seccomp_test`. |
+ | `src/drive_threads.py` | driver por marcadores (espera patrones, timeouts por comando). |
+ | `guest/pthread_test.c` | 4 hilos con mutex → `PTHREAD_OK 4 400000` (argv[1] opcional para runs cortos). |
+ | `guest/clone3_direct.c` | `clone3(CLONE_THREAD\|...)` crudo, estático. |
+@@ -90,3 +96,36 @@
+ PTHREAD_OK 4 400000        (pthread_test_static)
+ FUTEX_MULTI_OK 3
+ ```
++
++## seccomp-BPF (ff-bpf)
++
++Un filtro cBPF instalado con `seccomp(SECCOMP_SET_MODE_FILTER, 0, &prog)` o
++`prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)` se valida, se copia al
++kernel-personality y se evalúa sobre `struct seccomp_data` (nr, arch =
++`AUDIT_ARCH_X86_64` 0xc000003e, instruction_pointer, args[6]) **antes** de
++ejecutar cada syscall del hilo. Es por hilo (`struct thread`): se copia en
++`fork` y en `clone(CLONE_THREAD)`, y se libera al terminar el hilo.
++
++Acciones: ALLOW, ERRNO (devuelve -errno), LOG (loguea y sigue),
++TRAP/KILL_PROCESS/KILL_THREAD (SIGSYS; TRAP sin entrega de handler = fatal,
++documentado), TRACE/USER_NOTIF sin tracer = ENOSYS. Con varios filtros gana
++la acción más restrictiva (KILL_PROCESS > KILL_THREAD > TRAP > ERRNO >
++USER_NOTIF > TRACE > LOG > ALLOW), como el kernel.
++
++Validación estilo kernel: len 1..4096, último insn RET, saltos dentro de
++rango, `ld [k]` 4-alineado y < 64, ops conocidas, div/mod constante por 0
++rechazado; total por hilo <= 32768 insns. Filtro inválido -> EINVAL. Sin
++`PR_SET_NO_NEW_PRIVS` -> EACCES (no hay CAP_SYS_ADMIN real).
++
++Límites: no hay `SECCOMP_FILTER_FLAG_TSYNC`/`LOG`/`NEW_LISTENER` (EINVAL), ni
++`SECCOMP_MODE_STRICT` (EINVAL), ni notificación/tracer; `SECCOMP_RET_TRAP`
++no entrega el handler de la personality (mata con SIGSYS + core).
++
++`guest/seccomp_test.c`: controllable por el driver, imprime
++`SECCOMP_A_OK` (ERRNO), `SECCOMP_B_OK` (arch + args), `SECCOMP_C_OK`
++(KILL_PROCESS observado por el padre), `SECCOMP_KT_OK`, `SECCOMP_TRAP_OK`,
++`SECCOMP_LOG_OK`, `SECCOMP_LEN_OK`, `SECCOMP_ALU_OK`, `SECCOMP_JMP_OK`,
++`SECCOMP_PRCTL_OK` (ruta prctl + herencia fork), `SECCOMP_T_OK` (aislamiento
++entre hilos), `SECCOMP_T2_OK` (herencia CLONE_THREAD) y
++`SECCOMP_INVALID_OK` (EACCES/EINVAL). `seccomp_test ckill` muere con SIGSYS:
++la shell muestra `$?` = 159.
+diff -ruN -x work -x build -x out ff-bpf-base/src/gen_ramfs.py ff-bpf/src/gen_ramfs.py
+--- ff-bpf-base/src/gen_ramfs.py	2026-12-12 14:33:57.666243579 -0300
++++ ff-bpf/src/gen_ramfs.py	2026-12-12 15:25:49.377241204 -0300
+@@ -95,6 +95,8 @@
+     ("bin/pthread_test_static", "bin/pthread_test_static", 0o755),
+     ("bin/clone3_direct", "bin/clone3_direct", 0o755),
+     ("bin/futex_multi", "bin/futex_multi", 0o755),
++    # seccomp-BPF tests (optional): ERRNO/KILL/LOG/TRAP actions + threads
++    ("bin/seccomp_test", "bin/seccomp_test", 0o755),
+     ("lib/x86_64-linux-gnu/libc.so.6", "lib/x86_64-linux-gnu/libc.so.6", 0o755),
+     ("lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", 0o755),
+     ("lib64/ld-linux-x86-64.so.2", "lib64/ld-linux-x86-64.so.2", 0o755),
+diff -ruN -x work -x build -x out ff-bpf-base/src/root_main.c ff-bpf/src/root_main.c
+--- ff-bpf-base/src/root_main.c	2026-12-12 14:37:42.260738176 -0300
++++ ff-bpf/src/root_main.c	2026-12-12 15:21:39.945275313 -0300
+@@ -304,6 +304,7 @@
+ static void free_thread_slot(struct thread *t)
+ {
+     if (!t) return;
++    seccomp_thread_free(t);
+     t->used = 0; t->state = PR_FREE; t->tcb_cap = 0; t->proc = 0;
+ }
+ 
+@@ -657,6 +658,7 @@
+             delete_cap(t->tcb_cap);
+             if (t->tcb_cap == p->tcb_cap) p->tcb_cap = 0;
+         }
++        seccomp_thread_free(t);
+         t->used = 0; t->state = PR_FREE; t->tcb_cap = 0; t->proc = 0;
+     }
+     for (int i = p->npages - 1; i >= 0; i--) vm_unmap_page(p, p->pages[i].va);
+@@ -723,6 +725,7 @@
+         t->tid_addr = 0;
+     }
+     t->state = PR_ZOMBIE;
++    seccomp_thread_free(t);
+     if (plat_thread_count_alive(p) == 0) {
+         p->exit_status = status;
+         p->state = PR_ZOMBIE;
+@@ -733,7 +736,7 @@
+ void plat_thread_group_exit(struct proc *p, int status)
+ {
+     for (int i = 0; i < MAX_THREADS; i++)
+-        if (threads[i].used && threads[i].proc == p) threads[i].state = PR_ZOMBIE;
++        if (threads[i].used && threads[i].proc == p) { threads[i].state = PR_ZOMBIE; seccomp_thread_free(&threads[i]); }
+     p->exit_status = status;
+     p->state = PR_ZOMBIE;
+ }
+@@ -780,6 +783,7 @@
+     if (!child_stack_top) return -22; /* EINVAL: CLONE_THREAD needs a stack */
+     struct thread *nt = alloc_thread_slot();
+     if (!nt) return -11;
++    if (seccomp_inherit(pt, nt)) { free_thread_slot(nt); return -12; }
+     int tid = next_tid++;
+     nt->tid = tid; nt->proc = p; nt->is_main = 0;
+     nt->fs_base = (clone_flags & CLONE_SETTLS_F) ? tls : pt->fs_base;
+@@ -1166,10 +1170,17 @@
+     child->fd_max = parent->fd_max;
+     int e = eng_create_objects(child);
+     if (e) { LOG("[disp] fork pid=%d create err=%d\n", pid, e); for (int i = 0; i < MAX_FD; i++) if (child->fds[i]) child->fds[i]->refcount--; proc_teardown_objects(child); return -12; }
+-    /* the forked child's initial thread inherits the caller thread's TLS */
++    /* the forked child's initial thread inherits the caller thread's TLS
++       and its seccomp filter stack (Linux copies the filter list on fork) */
+     { struct thread *ct = plat_thread_by_tid(child->pid);
+       if (ct) { ct->fs_base = pt->fs_base; ct->gs_base = pt->gs_base;
+-                if (ctid_ptr && (clone_flags & 0x00200000ULL)) ct->tid_addr = ctid_ptr; } }
++                if (ctid_ptr && (clone_flags & 0x00200000ULL)) ct->tid_addr = ctid_ptr;
++                if (seccomp_inherit(pt, ct)) {
++                    LOG("[disp] fork seccomp inherit failed pid=%d\n", pid);
++                    for (int i = 0; i < MAX_FD; i++) if (child->fds[i]) child->fds[i]->refcount--;
++                    proc_teardown_objects(child);
++                    return -12;
++                } } }
+     /* copy pages */
+     unsigned char bounce[4096];
+     for (int i = 0; i < parent->npages; i++) {
+diff -ruN -x work -x build -x out ff-bpf-base/src/syscall_core.c ff-bpf/src/syscall_core.c
+--- ff-bpf-base/src/syscall_core.c	2026-12-12 14:28:58.709042537 -0300
++++ ff-bpf/src/syscall_core.c	2026-12-12 15:20:39.895014176 -0300
+@@ -1398,6 +1398,308 @@
+ 
+ 
+ 
++/* ================= seccomp: classic BPF sandbox =================
++ * One filter stack per thread (Linux task), copied on fork and on
++ * CLONE_THREAD, evaluated over struct seccomp_data before every syscall.
++ * Programs live in a fixed instruction pool, filter objects in a fixed
++ * table.  Like the kernel, the newest filter runs first and the most
++ * restrictive action across the stack wins (KILL_PROCESS > KILL_THREAD >
++ * TRAP > ERRNO > USER_NOTIF > TRACE > LOG > ALLOW).
++ */
++#define SECCOMP_MAX_INSNS_PER_FILTER 4096
++#define SECCOMP_MAX_INSNS_PER_PATH   32768
++#define SECCOMP_MAX_FILTERS          64
++#define SECCOMP_POOL_INSNS           16384
++
++struct sock_filter { uint16_t code; uint8_t jt, jf; uint32_t k; };
++struct seccomp_filter {
++    struct seccomp_filter *next;   /* older filter */
++    uint16_t len;
++    uint16_t start;                /* index into seccomp_pool */
++    int used;
++};
++struct seccomp_data {
++    int32_t nr;
++    uint32_t arch;
++    uint64_t instruction_pointer;
++    uint64_t args[6];
++};
++#define SECCOMP_AUDIT_ARCH_X86_64 0xc000003eU
++
++/* Linux uapi values */
++#define SECCOMP_SET_MODE_STRICT  0
++#define SECCOMP_SET_MODE_FILTER  1
++#define SECCOMP_GET_ACTION_AVAIL 2
++#define SECCOMP_GET_NOTIF_SIZES  3
++#define SECCOMP_MODE_FILTER      2
++#define SECCOMP_RET_KILL_PROCESS 0x80000000U
++#define SECCOMP_RET_KILL_THREAD  0x00000000U
++#define SECCOMP_RET_TRAP         0x00030000U
++#define SECCOMP_RET_ERRNO        0x00050000U
++#define SECCOMP_RET_USER_NOTIF   0x7fc00000U
++#define SECCOMP_RET_TRACE        0x7ff00000U
++#define SECCOMP_RET_LOG          0x7ffc0000U
++#define SECCOMP_RET_ALLOW        0x7fff0000U
++#define SECCOMP_RET_ACTION_FULL  0xffff0000U
++
++/* classic BPF encodings (subset accepted by seccomp_validate) */
++#define BPF_LD 0x00
++#define BPF_ALU 0x04
++#define BPF_JMP 0x05
++#define BPF_RET 0x06
++#define BPF_MISC 0x07
++#define BPF_W 0x00
++#define BPF_ABS 0x20
++#define BPF_LEN 0x80
++#define BPF_K 0x00
++#define BPF_ADD 0x00
++#define BPF_SUB 0x10
++#define BPF_MUL 0x20
++#define BPF_DIV 0x30
++#define BPF_OR 0x40
++#define BPF_AND 0x50
++#define BPF_LSH 0x60
++#define BPF_RSH 0x70
++#define BPF_NEG 0x80
++#define BPF_MOD 0x90
++#define BPF_XOR 0xa0
++#define BPF_JA 0x00
++#define BPF_JEQ 0x10
++#define BPF_JGT 0x20
++#define BPF_JGE 0x30
++#define BPF_JSET 0x40
++#define BPF_TAX 0x00
++#define BPF_TXA 0x80
++
++static struct sock_filter seccomp_pool[SECCOMP_POOL_INSNS];
++static unsigned char seccomp_pool_used[SECCOMP_POOL_INSNS];
++static struct seccomp_filter seccomp_filters[SECCOMP_MAX_FILTERS];
++
++static int seccomp_pool_alloc(int len)
++{
++    int run = 0;
++    for (int i = 0; i < SECCOMP_POOL_INSNS; i++) {
++        if (seccomp_pool_used[i]) { run = 0; continue; }
++        if (++run == len) {
++            int start = i - len + 1;
++            for (int j = 0; j < len; j++) seccomp_pool_used[start + j] = 1;
++            return start;
++        }
++    }
++    return -1;
++}
++static void seccomp_pool_free(int start, int len)
++{
++    if (start < 0) return;
++    for (int j = 0; j < len && start + j < SECCOMP_POOL_INSNS; j++) seccomp_pool_used[start + j] = 0;
++}
++static struct seccomp_filter *seccomp_filter_alloc(void)
++{
++    for (int i = 0; i < SECCOMP_MAX_FILTERS; i++)
++        if (!seccomp_filters[i].used) { seccomp_filters[i].used = 1; seccomp_filters[i].next = 0; return &seccomp_filters[i]; }
++    return 0;
++}
++void seccomp_thread_free(struct thread *t)
++{
++    if (!t) return;
++    struct seccomp_filter *f = t->seccomp;
++    while (f) {
++        struct seccomp_filter *n = f->next;
++        seccomp_pool_free(f->start, f->len);
++        f->used = 0; f->next = 0;
++        f = n;
++    }
++    t->seccomp = 0;
++}
++/* Kernel-style validation (seccomp_check_filter): every instruction must be a
++ * known op, LD ABS offsets must be 4-aligned and inside seccomp_data, jumps
++ * must land inside the program and the last instruction must be a RET. */
++static int seccomp_validate(const struct sock_filter *ins, int len)
++{
++    if (len < 1 || len > SECCOMP_MAX_INSNS_PER_FILTER) return -1;
++    if (ins[len - 1].code != (BPF_RET | BPF_K)) return -1; /* no RET at end */
++    for (int pc = 0; pc < len; pc++) {
++        uint16_t code = ins[pc].code;
++        uint32_t k = ins[pc].k;
++        switch (code) {
++        case BPF_LD | BPF_W | BPF_ABS:
++            if (k >= sizeof(struct seccomp_data) || (k & 3)) return -1;
++            break;
++        case BPF_LD | BPF_W | BPF_LEN:
++        case BPF_MISC | BPF_TAX:
++        case BPF_MISC | BPF_TXA:
++        case BPF_RET | BPF_K:
++            break;
++        case BPF_ALU | BPF_ADD | BPF_K: case BPF_ALU | BPF_SUB | BPF_K:
++        case BPF_ALU | BPF_MUL | BPF_K: case BPF_ALU | BPF_OR  | BPF_K:
++        case BPF_ALU | BPF_AND | BPF_K: case BPF_ALU | BPF_XOR | BPF_K:
++        case BPF_ALU | BPF_LSH | BPF_K: case BPF_ALU | BPF_RSH | BPF_K:
++            break;
++        case BPF_ALU | BPF_DIV | BPF_K: case BPF_ALU | BPF_MOD | BPF_K:
++            if (k == 0) return -1;   /* kernel rejects constant div/mod by 0 */
++            break;
++        case BPF_ALU | BPF_NEG:
++            break;
++        case BPF_JMP | BPF_JEQ | BPF_K: case BPF_JMP | BPF_JGT | BPF_K:
++        case BPF_JMP | BPF_JGE | BPF_K: case BPF_JMP | BPF_JSET | BPF_K:
++            if (pc + 1 + ins[pc].jt >= len || pc + 1 + ins[pc].jf >= len) return -1;
++            break;
++        case BPF_JMP | BPF_JA:
++            if (pc + 1 + k >= (uint32_t)len) return -1;
++            break;
++        default:
++            return -1;
++        }
++    }
++    return 0;
++}
++static uint32_t seccomp_load32(const void *base, uint32_t off)
++{
++    uint32_t v; xs_memcpy(&v, (const unsigned char *)base + off, 4); return v;
++}
++/* Classic BPF interpreter over seccomp_data.  Returns the RET constant. */
++static uint32_t seccomp_run(const struct sock_filter *ins, int len, const struct seccomp_data *sd)
++{
++    uint32_t A = 0, X = 0;
++    for (int pc = 0; pc < len; pc++) {
++        uint16_t code = ins[pc].code;
++        uint32_t k = ins[pc].k;
++        switch (code) {
++        case BPF_LD | BPF_W | BPF_ABS: A = seccomp_load32(sd, k); break;
++        case BPF_LD | BPF_W | BPF_LEN: A = sizeof(struct seccomp_data); break;
++        case BPF_MISC | BPF_TAX: X = A; break;
++        case BPF_MISC | BPF_TXA: A = X; break;
++        case BPF_ALU | BPF_ADD | BPF_K: A += k; break;
++        case BPF_ALU | BPF_SUB | BPF_K: A -= k; break;
++        case BPF_ALU | BPF_MUL | BPF_K: A *= k; break;
++        case BPF_ALU | BPF_DIV | BPF_K: if (!k) return 0; A /= k; break;
++        case BPF_ALU | BPF_MOD | BPF_K: if (!k) return 0; A %= k; break;
++        case BPF_ALU | BPF_OR  | BPF_K: A |= k; break;
++        case BPF_ALU | BPF_AND | BPF_K: A &= k; break;
++        case BPF_ALU | BPF_XOR | BPF_K: A ^= k; break;
++        case BPF_ALU | BPF_LSH | BPF_K: A = (k < 32) ? (A << k) : 0; break;
++        case BPF_ALU | BPF_RSH | BPF_K: A = (k < 32) ? (A >> k) : 0; break;
++        case BPF_ALU | BPF_NEG: A = (uint32_t)(-(int32_t)A); break;
++        case BPF_JMP | BPF_JA: pc += (int)k; break;
++        case BPF_JMP | BPF_JEQ | BPF_K: pc += (A == k) ? ins[pc].jt : ins[pc].jf; break;
++        case BPF_JMP | BPF_JGT | BPF_K: pc += (A > k) ? ins[pc].jt : ins[pc].jf; break;
++        case BPF_JMP | BPF_JGE | BPF_K: pc += (A >= k) ? ins[pc].jt : ins[pc].jf; break;
++        case BPF_JMP | BPF_JSET | BPF_K: pc += (A & k) ? ins[pc].jt : ins[pc].jf; break;
++        case BPF_RET | BPF_K: return k;
++        default: return 0; /* unreachable after validation; 0 = KILL */
++        }
++    }
++    return 0;
++}
++/* seccomp(SECCOMP_SET_MODE_FILTER,...) / prctl(PR_SET_SECCOMP, FILTER,...) */
++static int seccomp_install(struct proc *p, struct thread *t, uint64_t prog_addr, uint32_t flags)
++{
++    if (!t) return -ERR_INVAL;
++    if (flags) return -ERR_INVAL;   /* TSYNC/LOG/NEW_LISTENER not supported (documented) */
++    if (!t->no_new_privs) return -ERR_ACCES; /* no CAP_SYS_ADMIN in the personality */
++    /* guest struct sock_fprog { u16 len; struct sock_filter *filter; } */
++    unsigned char sfp[16];
++    if (gmem_read(p, prog_addr, sfp, sizeof(sfp)) != (int)sizeof(sfp)) return -ERR_FAULT;
++    uint16_t len; xs_memcpy(&len, sfp, 2);
++    uint64_t fptr; xs_memcpy(&fptr, sfp + 8, 8);
++    if (len < 1 || len > SECCOMP_MAX_INSNS_PER_FILTER) return -ERR_INVAL;
++    int total = 0;
++    for (struct seccomp_filter *f = t->seccomp; f; f = f->next) total += f->len;
++    if (total + len > SECCOMP_MAX_INSNS_PER_PATH) return -ERR_NOMEM;
++    int start = seccomp_pool_alloc(len);
++    if (start < 0) return -ERR_NOMEM;
++    if (gmem_read(p, fptr, &seccomp_pool[start], (uint64_t)len * sizeof(struct sock_filter)) != (int)((uint64_t)len * sizeof(struct sock_filter))) {
++        seccomp_pool_free(start, len);
++        return -ERR_FAULT;
++    }
++    if (seccomp_validate(&seccomp_pool[start], len)) {
++        seccomp_pool_free(start, len);
++        plat_log("[seccomp] pid=%d tid=%d invalid filter len=%u -> EINVAL\n", p->pid, t->tid, len);
++        return -ERR_INVAL;
++    }
++    struct seccomp_filter *nf = seccomp_filter_alloc();
++    if (!nf) { seccomp_pool_free(start, len); return -ERR_NOMEM; }
++    nf->len = len; nf->start = (uint16_t)start; nf->next = t->seccomp;
++    t->seccomp = nf;
++    plat_log("[seccomp] pid=%d tid=%d installed filter len=%u (stack depth %d)\n", p->pid, t->tid, len, total + len);
++    return 0;
++}
++/* Copy the caller's filter stack and no_new_privs into a new thread. */
++int seccomp_inherit(struct thread *parent, struct thread *child)
++{
++    if (!parent || !child) return 0;
++    child->no_new_privs = parent->no_new_privs;
++    struct seccomp_filter **tail = &child->seccomp;
++    for (struct seccomp_filter *f = parent->seccomp; f; f = f->next) {
++        int start = seccomp_pool_alloc(f->len);
++        if (start < 0) { seccomp_thread_free(child); return -ERR_NOMEM; }
++        xs_memcpy(&seccomp_pool[start], &seccomp_pool[f->start], (uint64_t)f->len * sizeof(struct sock_filter));
++        struct seccomp_filter *nf = seccomp_filter_alloc();
++        if (!nf) { seccomp_pool_free(start, f->len); seccomp_thread_free(child); return -ERR_NOMEM; }
++        nf->len = f->len; nf->start = (uint16_t)start;
++        *tail = nf; tail = &nf->next;
++    }
++    return 0;
++}
++/* Apply the thread's filter stack to the syscall in r.
++ * Returns 0 = execute normally, 1 = return *retval, 2 = *action was set. */
++int seccomp_check(struct proc *p, struct thread *t, struct uregs *r, long *retval, int *action)
++{
++    if (!t || !t->seccomp) return 0;
++    struct seccomp_data sd;
++    xs_memset(&sd, 0, sizeof(sd));
++    sd.nr = (int32_t)r->rax;
++    sd.arch = SECCOMP_AUDIT_ARCH_X86_64;
++    sd.instruction_pointer = r->rip;
++    sd.args[0] = r->rdi; sd.args[1] = r->rsi; sd.args[2] = r->rdx;
++    sd.args[3] = r->r10; sd.args[4] = r->r8;  sd.args[5] = r->r9;
++    uint32_t best = SECCOMP_RET_ALLOW;
++    for (struct seccomp_filter *f = t->seccomp; f; f = f->next) {
++        uint32_t cur = seccomp_run(&seccomp_pool[f->start], f->len, &sd);
++        /* ACTION_ONLY as s32: KILL_PROCESS (0x80000000) sorts first */
++        if ((int32_t)(cur & SECCOMP_RET_ACTION_FULL) < (int32_t)(best & SECCOMP_RET_ACTION_FULL)) best = cur;
++    }
++    uint32_t act = best & SECCOMP_RET_ACTION_FULL;
++    uint32_t data = best & 0xffff;
++    switch (act) {
++    case SECCOMP_RET_ALLOW:
++        return 0;
++    case SECCOMP_RET_LOG:
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld LOG (allowed)\n", p->pid, t->tid, (long)sd.nr);
++        return 0;
++    case SECCOMP_RET_ERRNO:
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld ERRNO(%u)\n", p->pid, t->tid, (long)sd.nr, data);
++        *retval = -(long)data;
++        return 1;
++    case SECCOMP_RET_TRACE:
++    case SECCOMP_RET_USER_NOTIF:
++        /* no tracer / no listener: the kernel makes the syscall fail ENOSYS */
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld %s without tracer -> ENOSYS\n", p->pid, t->tid, (long)sd.nr,
++                 act == SECCOMP_RET_TRACE ? "TRACE" : "USER_NOTIF");
++        *retval = -ERR_NOSYS;
++        return 1;
++    case SECCOMP_RET_TRAP:
++        /* SIGSYS with the personality's handler: handler delivery is not
++         * implemented in this personality, so the default fatal action
++         * (terminate + core) is taken and documented. */
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld TRAP -> SIGSYS (handler delivery unsupported, fatal)\n", p->pid, t->tid, (long)sd.nr);
++        { int st; plat_kill_proc(p, 31 /*SIGSYS*/, &st); p->exit_status = (31 & 0x7f) | 0x80; }
++        *action = ACT_EXIT;
++        return 2;
++    case SECCOMP_RET_KILL_THREAD:
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld KILL_THREAD -> SIGSYS\n", p->pid, t->tid, (long)sd.nr);
++        if (plat_thread_exit(p, t, (31 & 0x7f) | 0x80)) *action = ACT_EXIT;
++        else *action = ACT_THREAD_EXIT;
++        return 2;
++    case SECCOMP_RET_KILL_PROCESS:
++    default: /* unknown action: kernel treats it as KILL_PROCESS */
++        plat_log("[seccomp] pid=%d tid=%d nr=%ld KILL_PROCESS -> SIGSYS\n", p->pid, t->tid, (long)sd.nr);
++        { int st; plat_kill_proc(p, 31 /*SIGSYS*/, &st); p->exit_status = (31 & 0x7f) | 0x80; }
++        *action = ACT_EXIT;
++        return 2;
++    }
++}
++
+ /* ---------- main dispatch ---------- */
+ 
+ long syscall_dispatch(struct proc *p, struct thread *t, struct uregs *r, int *action)
+@@ -1408,6 +1710,11 @@
+ 
+     uint64_t a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, a4 = r->r10, a5 = r->r8, a6 = r->r9;
+ 
++    /* seccomp runs before the syscall is even looked up (as in Linux) */
++    { long sret = 0; int sr = seccomp_check(p, t, r, &sret, action);
++      if (sr == 1) return sret;
++      if (sr == 2) return 0; }
++
+     switch (nr) {
+ 
+     case 0: { /* read */
+@@ -3359,11 +3666,22 @@
+ 
+         }
+ 
+-        if (opt == 4 || opt == 1 || opt == 38 || opt == 41 || opt == 50 || opt == 51) return 0;
++        if (opt == 4 || opt == 1 || opt == 41 || opt == 50 || opt == 51) return 0;
+ 
+         if (opt == 2) { if (a2) { uint32_t z = 0; gmem_write(p, a2, &z, 4); } return 0; } /* PR_GET_PDEATHSIG */
+ 
+-        if (opt == 21 || opt == 22 || opt == 24 || opt == 26 || opt == 29 || opt == 31 || opt == 32) return 0; /* SET_* no-ops: KEEPCAPS, SECCOMP (no BPF!), CAPBSET_DROP, TSC, TIMERSLACK, SECUREBITS */
++        if (opt == 22) { /* PR_SET_SECCOMP */
++            if (a2 == 2 /* SECCOMP_MODE_FILTER */) return seccomp_install(p, t, a3, 0);
++            return -ERR_INVAL; /* SECCOMP_MODE_STRICT not implemented */
++        }
++        if (opt == 38) { /* PR_SET_NO_NEW_PRIVS: one-way, arg must be 1 */
++            if (a2 != 1) return -ERR_INVAL;
++            t->no_new_privs = 1;
++            return 0;
++        }
++        if (opt == 39) { if (a2) { uint32_t v = (uint32_t)t->no_new_privs; if (gmem_write(p, a2, &v, 4) < 0) return -ERR_FAULT; } return 0; } /* PR_GET_NO_NEW_PRIVS */
++
++        if (opt == 21 || opt == 24 || opt == 26 || opt == 29 || opt == 31 || opt == 32) return 0; /* SET_* no-ops: KEEPCAPS, CAPBSET_DROP, TSC, TIMERSLACK, SECUREBITS */
+ 
+         if (opt == 23) return 1; /* PR_CAPBSET_READ: report cap present */
+ 
+@@ -3373,7 +3691,6 @@
+ 
+         if (opt == 36) return 0; /* PR_SET_CHILD_SUBREAPER */
+         if (opt == 37) { if (a2) { uint32_t z = 0; gmem_write(p, a2, &z, 4); } return 0; } /* PR_GET_CHILD_SUBREAPER */
+-        if (opt == 39) { if (a2) { uint32_t z = 0; gmem_write(p, a2, &z, 4); } return 0; } /* PR_GET_NO_NEW_PRIVS */
+         if (opt == 45) { if (a2) { uint32_t z = 0; gmem_write(p, a2, &z, 4); } return 0; } /* PR_GET_SPECULATION_CTRL */
+         if (opt == 46 || opt == 47 || opt == 48 || opt == 52 || opt == 53) return 0;
+         if (opt == 0x53564d41ULL) return 0; /* PR_SET_VMA (anon name) */
+@@ -3887,18 +4204,35 @@
+ 
+     }
+ 
+-    case 317: { /* seccomp: accepted but NOT enforced (no BPF interpreter) */
++    case 317: { /* seccomp */
+ 
+         uint64_t op = a1;
++        uint32_t flags = (uint32_t)a2;
++
++        if (op == SECCOMP_SET_MODE_FILTER) return seccomp_install(p, t, a3, flags);
+ 
+-        if (op == 3) { /* SECCOMP_GET_NOTIF_SIZES: notif=80 resp=24 data=64 */
++        if (op == SECCOMP_GET_ACTION_AVAIL) {
++            if (flags) return -ERR_INVAL;
++            uint32_t act;
++            if (gmem_read(p, a3, &act, 4) != 4) return -ERR_FAULT;
++            switch (act & SECCOMP_RET_ACTION_FULL) {
++            case SECCOMP_RET_KILL_PROCESS: case SECCOMP_RET_KILL_THREAD:
++            case SECCOMP_RET_TRAP: case SECCOMP_RET_ERRNO:
++            case SECCOMP_RET_USER_NOTIF: case SECCOMP_RET_TRACE:
++            case SECCOMP_RET_LOG: case SECCOMP_RET_ALLOW:
++                return 0;
++            }
++            return -ERR_NOSUP;
++        }
++
++        if (op == SECCOMP_GET_NOTIF_SIZES) { /* notif=80 resp=24 data=64 */
++            if (flags) return -ERR_INVAL;
+             unsigned char sz[6] = { 80, 0, 24, 0, 64, 0 };
+             if (gmem_write(p, a3, sz, 6) < 0) return -ERR_FAULT;
++            return 0;
+         }
+ 
+-        log_once(p, "seccomp-nop", op, 0);
+-
+-        return 0;
++        return -ERR_INVAL;
+ 
+     }
+ 
+diff -ruN -x work -x build -x out ff-bpf-base/src/syscall_core.h ff-bpf/src/syscall_core.h
+--- ff-bpf-base/src/syscall_core.h	2026-12-12 14:07:54.583746890 -0300
++++ ff-bpf/src/syscall_core.h	2026-12-12 15:17:26.213825225 -0300
+@@ -147,6 +147,7 @@
+  * and saved register context.  The fault endpoint badge carries the tid,
+  * so the dispatcher can resolve the faulting thread.  The "main" thread
+  * keeps the historical tid == pid. */
++struct seccomp_filter;   /* syscall_core.c: installed cBPF programs */
+ struct thread {
+     int used;
+     int tid;
+@@ -163,6 +164,10 @@
+     int futex_blocked;
+     uint32_t futex_val;
+     uint64_t futex_uaddr;
++    /* seccomp: filters newest-first (Linux keeps one stack per thread,
++     * copied on fork/CLONE_THREAD); no_new_privs gates installation. */
++    struct seccomp_filter *seccomp;
++    int no_new_privs;
+ };
+ extern struct thread threads[MAX_THREADS];
+ struct thread *plat_thread_by_tid(int tid);
+@@ -171,6 +176,13 @@
+ int  plat_thread_count_alive(struct proc *p);
+ int  plat_thread_exit(struct proc *p, struct thread *t, int status);
+ void plat_thread_group_exit(struct proc *p, int status);
++/* seccomp helpers (syscall_core.c): inherit copies the caller's filter
++ * stack + no_new_privs into a new thread; free releases it; check applies
++ * the stack to a syscall (returns 0 = proceed, 1 = return *retval,
++ * 2 = *action set by a fatal action). */
++int  seccomp_inherit(struct thread *parent, struct thread *child);
++void seccomp_thread_free(struct thread *t);
++int  seccomp_check(struct proc *p, struct thread *t, struct uregs *r, long *retval, int *action);
+ 
+ /* ---- platform hooks implemented in root_main.c ---- */
+ void plat_log(const char *fmt, ...);

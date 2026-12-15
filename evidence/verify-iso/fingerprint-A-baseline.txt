@@ -1,0 +1,139 @@
+== fingerprint: A-baseline-build-baseline ==
+date: 2026-12-12T08:17:27-03:00
+host: Linux e 7.3.8-hardened #2 SMP PREEMPT_DYNAMIC Wed Dec  9 06:34:03 -03 2026 x86_64 x86_64 x86_64 GNU/Linux
+gcc: gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+ld: GNU ld (GNU Binutils for Ubuntu) 2.42
+cmake: cmake version 3.28.3
+ninja: 1.11.1
+--- source tree ---
+src: /tmp/opencode/sel4-direct/kernel/work-src
+commit: 6afa59fbcddffdb7029ab5559c10a0cad5caaa74
+commit_short: 6afa59f
+log1: 6afa59f x86: fix TSC frequency on boxes with a broken PIT
+dirty (porcelain, may be empty):
+A  include/drivers/virtio-console.h
+M  src/arch/x86/config.cmake
+A  src/drivers/virtio/config.cmake
+A  src/drivers/virtio/console_probe.c
+M  src/plat/pc99/machine/hardware.c
+?? build-baseline/
+?? build-off/
+?? build-virtio/
+diffstat vs HEAD (may be empty):
+ include/drivers/virtio-console.h   |  14 +++++
+ src/arch/x86/config.cmake          |   5 ++
+ src/drivers/virtio/config.cmake    |  29 +++++++++++
+ src/drivers/virtio/console_probe.c | 103 +++++++++++++++++++++++++++++++++++++
+ src/plat/pc99/machine/hardware.c   |   5 ++
+ 5 files changed, 156 insertions(+)
+--- gen_config.h: /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h ---
+0d021f77c607d10abfbac0381310db34cd2a51067d11737bef7e3107e0eb7382  /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h
+/* disabled: CONFIG_PLAT_IMX7 */
+#define CONFIG_ARCH_X86_64  1
+#define CONFIG_SEL4_ARCH  x86_64
+#define CONFIG_ARCH_X86  1
+/* disabled: CONFIG_PLAT_ALLWINNERA20 */
+/* disabled: CONFIG_PLAT_AM335X */
+/* disabled: CONFIG_PLAT_ARIANE */
+/* disabled: CONFIG_PLAT_BCM2711 */
+/* disabled: CONFIG_PLAT_BCM2712 */
+/* disabled: CONFIG_PLAT_BCM2837 */
+/* disabled: CONFIG_PLAT_CHESHIRE */
+/* disabled: CONFIG_PLAT_HIFIVE_P550 */
+/* disabled: CONFIG_PLAT_EXYNOS5 */
+/* disabled: CONFIG_PLAT_FVP */
+/* disabled: CONFIG_PLAT_HIFIVE */
+/* disabled: CONFIG_PLAT_IMX6 */
+/* disabled: CONFIG_PLAT_IMX7_SABRE */
+/* disabled: CONFIG_PLAT_IMX8MQ_EVK */
+/* disabled: CONFIG_PLAT_IMX8MM_EVK */
+/* disabled: CONFIG_PLAT_IMX8MP_EVK */
+/* disabled: CONFIG_PLAT_IMX93 */
+/* disabled: CONFIG_PLAT_MAAXBOARD */
+/* disabled: CONFIG_PLAT_ODROIDC2 */
+/* disabled: CONFIG_PLAT_ODROIDC4 */
+/* disabled: CONFIG_PLAT_OMAP3 */
+#define CONFIG_PLAT_PC99  1
+/* disabled: CONFIG_PLAT_POLARFIRE */
+/* disabled: CONFIG_PLAT_QEMU_ARM_VIRT */
+/* disabled: CONFIG_PLAT_QEMU_RISCV_VIRT */
+/* disabled: CONFIG_PLAT_QUARTZ64 */
+/* disabled: CONFIG_PLAT_RK3568 */
+/* disabled: CONFIG_PLAT_ROCKETCHIP */
+/* disabled: CONFIG_PLAT_ROCKPRO64 */
+/* disabled: CONFIG_PLAT_BANANAPIF3 */
+/* disabled: CONFIG_PLAT_SPIKE */
+/* disabled: CONFIG_PLAT_STAR64 */
+/* disabled: CONFIG_PLAT_STM32MP2 */
+/* disabled: CONFIG_PLAT_TK1 */
+/* disabled: CONFIG_PLAT_TQMA8XQP1GB */
+/* disabled: CONFIG_PLAT_TX1 */
+/* disabled: CONFIG_PLAT_TX2 */
+/* disabled: CONFIG_PLAT_ZYNQ7000 */
+/* disabled: CONFIG_PLAT_ZYNQMP */
+/* disabled: CONFIG_KERNEL_MCS */
+/* disabled: CONFIG_ENABLE_BENCHMARKS */
+#define CONFIG_ARCH_X86_NEHALEM  1
+/* disabled: CONFIG_ARCH_X86_GENERIC */
+/* disabled: CONFIG_ARCH_X86_WESTMERE */
+/* disabled: CONFIG_ARCH_X86_SANDY */
+/* disabled: CONFIG_ARCH_X86_IVY */
+/* disabled: CONFIG_ARCH_X86_HASWELL */
+/* disabled: CONFIG_ARCH_X86_BROADWELL */
+/* disabled: CONFIG_ARCH_X86_SKYLAKE */
+/* disabled: CONFIG_VTX */
+/* disabled: CONFIG_X86_64_VTX_64BIT_GUESTS */
+#define CONFIG_IOMMU  1
+#define CONFIG_SYSCALL  1
+#define CONFIG_KERNEL_X86_SYSCALL  syscall
+#define CONFIG_KERNEL_X86_FPU  XSAVE
+#define CONFIG_HAVE_FPU  1
+#define CONFIG_FASTPATH  1
+/* disabled: CONFIG_EXCEPTION_FASTPATH */
+#define CONFIG_NUM_DOMAINS  1
+/* disabled: CONFIG_SIGNAL_FASTPATH */
+/* disabled: CONFIG_ENABLE_SMP_SUPPORT */
+#define CONFIG_KERNEL_STACK_BITS  12
+/* disabled: CONFIG_VERIFICATION_BUILD */
+/* disabled: CONFIG_BINARY_VERIFICATION_BUILD */
+#define CONFIG_DEBUG_BUILD  1
+/* disabled: CONFIG_HARDWARE_DEBUG_API */
+#define CONFIG_PRINTING  1
+#define CONFIG_COLOUR_PRINTING  1
+#define CONFIG_KERNEL_OPT_LEVEL_O2  1
+/* disabled: CONFIG_KERNEL_OPT_LEVEL_OS */
+/* disabled: CONFIG_KERNEL_OPT_LEVEL_O0 */
+/* disabled: CONFIG_KERNEL_OPT_LEVEL_O1 */
+/* disabled: CONFIG_KERNEL_OPT_LEVEL_O3 */
+#define CONFIG_KERNEL_OPT_LEVEL  -O2
+--- build settings: /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/CMakeCache.txt ---
+552524b07be3192f39af6780a3ad1cc53e8b9e21d0b057e198a825703fecf474  /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/CMakeCache.txt
+CMAKE_BUILD_TYPE:STRING=
+KernelArch:STRING=x86
+KernelBenchmarks:STRING=none
+KernelColourPrinting:BOOL=ON
+KernelDebugBuild:BOOL=ON
+KernelFastpath:BOOL=ON
+KernelIOMMU:BOOL=ON
+KernelIsMCS:BOOL=OFF
+KernelPlatform:STRING=pc99
+KernelPrinting:BOOL=ON
+KernelVerificationBuild:BOOL=OFF
+KernelArch-STRINGS:INTERNAL=x86
+KernelArchArmV7a:INTERNAL=OFF
+KernelArchArmV7ve:INTERNAL=OFF
+KernelArchArmV8a:INTERNAL=OFF
+KernelArchX86:INTERNAL=ON
+KernelArch_all_strings:INTERNAL=arm;riscv;x86
+KernelBenchmarks-STRINGS:INTERNAL=none;generic;track_kernel_entries;tracepoints;track_utilisation
+KernelBenchmarksGeneric:INTERNAL=OFF
+KernelBenchmarksNone:INTERNAL=ON
+KernelBenchmarksTracepoints:INTERNAL=OFF
+KernelBenchmarksTrackKernelEntries:INTERNAL=OFF
+KernelBenchmarksTrackUtilisation:INTERNAL=OFF
+KernelBenchmarks_all_strings:INTERNAL=none;generic;track_kernel_entries;tracepoints;track_utilisation
+KernelPlatform-STRINGS:INTERNAL=pc99
+KernelPlatform_all_strings:INTERNAL=allwinnerA20;am335x;ariane;bcm2711;bcm2712;bcm2837;cheshire;hifive-p550;exynos5;fvp;hifive;imx6;imx7;imx8mq-evk;imx8mm-evk;imx8mp-evk;imx93;maaxboard;odroidc2;odroidc4;omap3;pc99;polarfire;qemu-arm-virt;qemu-riscv-virt;quartz64;rk3568;rocketchip;rockpro64;bananapi-f3;spike;star64;stm32mp2;tk1;tqma8xqp1gb;tx1;tx2;zynq7000;zynqmp
+--- artifacts sha256/size ---
+-rwxrwxr-x 1 e e 1262344 dic 12 08:10 /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/kernel.elf
+20abe6ec845885ac0f78bb892ece8576933e186b1e0d0f71144c33e65a88f9d1  /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/kernel.elf

@@ -1,0 +1,24 @@
+pts /dev/pts/8 char device redirected to /dev/pts/8 (label serial0)
+
+[driver] boot-prompt: found '/ #' after 2.8s
+>>> hello_dyn
+[driver] hello_dyn: found 'hello from dynamic' after 5.7s
+>>> echo status_hello=$?
+[driver] status_hello: found 'status_hello=42' after 0.9s
+>>> /usr/lib/firefox/firefox-bin --version
+[driver] firefox-bin: found '[dynld-sel4] RESULT' after 7.8s
+firefox hit= [dynld-sel4] RESULT
+[driver] firefox-runtime: found 'VMFault' after 12.9s
+runtime hit= VMFault
+>>> echo status_ffbin=$?
+[driver] status_ffbin: found 'status_ffbin=' after 1.1s
+>>> /usr/lib/firefox/firefox --version
+[driver] firefox-stub: found '[dynld-sel4] RESULT' after 4.1s
+stub hit= [dynld-sel4] RESULT
+>>> echo status_ffstub=$?
+[driver] status_ffstub: found 'status_ffstub=' after 22.0s
+>>> echo done_attemptA2
+[driver] done: found 'done_attemptA2' after 0.8s
+>>> exit
+[driver] respawnwait: found '/ #' after 0.0s
+done log /tmp/opencode/sel4-direct7/ff-mmap/logs/variant2.log 10488502

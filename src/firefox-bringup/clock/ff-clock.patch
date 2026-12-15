@@ -1,0 +1,1271 @@
+diff -Naur ck-pk-a/src/root_main.c ck-pk-b/src/root_main.c
+--- a/src/root_main.c	2026-12-13 19:28:30.212237590 -0300
++++ b/src/root_main.c	2026-12-14 09:59:03.136664932 -0300
+@@ -353,15 +353,45 @@
+         serial_putc_raw((char)buf[i]);
+     }
+ }
++/* ff-clock: COM1 RX ring.  The UART FIFO is 16 bytes and the guest only
++ * reads it when it gets around to read(2); bytes arriving while the guest
++ * is busy were previously lost.  The dispatcher drains the FIFO into this
++ * ring on every loop iteration (and inside blocking reads/sleeps), so a
++ * long pasted command survives intact. */
++#define SER_RX_SIZE 65536
++static unsigned char ser_rx_buf[SER_RX_SIZE];
++static uint32_t ser_rx_r, ser_rx_w, ser_rx_n;
++void plat_serial_drain(void)
++{
++    if (!ioport_ready) return;
++    for (int k = 0; k < 64; k++) {
++        if (ser_rx_n >= SER_RX_SIZE) break;
++        int st;
++        if (io_in8(0x3f8 + 5, &st) || !(st & 1)) break;
++        int v;
++        if (io_in8(0x3f8, &v)) break;
++        ser_rx_buf[ser_rx_w] = (unsigned char)v;
++        ser_rx_w = (ser_rx_w + 1) % SER_RX_SIZE;
++        ser_rx_n++;
++    }
++}
++static int ser_rx_pop(void)
++{
++    if (!ser_rx_n) return -1;
++    int v = ser_rx_buf[ser_rx_r];
++    ser_rx_r = (ser_rx_r + 1) % SER_RX_SIZE;
++    ser_rx_n--;
++    return v;
++}
+ int plat_serial_data_ready(void)
+ {
+-    if (!ioport_ready) return 0;
+-    int st; if (io_in8(0x3f8 + 5, &st)) return 0; return (st & 1) != 0;
++    plat_serial_drain();
++    return ser_rx_n != 0;
+ }
+ int plat_serial_read_byte_noblock(void)
+ {
+-    if (!ioport_ready || !plat_serial_data_ready()) return -1;
+-    int v; if (io_in8(0x3f8, &v)) return -1; return v & 0xff;
++    plat_serial_drain();
++    return ser_rx_pop();
+ }
+ int plat_serial_read_byte_blocking(void)
+ {
+@@ -369,7 +399,7 @@
+     for (;;) {
+         int b = plat_serial_read_byte_noblock();
+         if (b >= 0) return b;
+-        if ((++spins & 0x3fff) == 0) plat_yield();
++        if ((++spins & 0x3ff) == 0) plat_yield();
+     }
+ }
+ 
+@@ -410,7 +440,6 @@
+ #define LOG(...) plat_log(__VA_ARGS__)
+ 
+ /* ---------- address spaces ---------- */
+-uint64_t plat_tick_ms = 0; /* monotonic ms counter, advanced by core time syscalls */
+ 
+ static struct proc procs[MAX_PROC];
+ struct thread threads[MAX_THREADS]; /* one seL4 TCB per Linux thread */
+@@ -1141,7 +1170,7 @@
+         if (!t->used || t->proc != p || t->park_kind != 1 || t->futex_uaddr != uaddr) continue;
+         word out[4];
+         int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-        t->park_kind = 0;
++        t->park_kind = 0; t->park_deadline = 0;
+         if (!e) n++;
+         plat_log("[disp] futex wake tid=%d uaddr=%lx e=%d\n", t->tid, (unsigned long)uaddr, e);
+     }
+@@ -1172,7 +1201,7 @@
+             if (!plat_poll_ready(t)) continue;
+             word out[4];
+             int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-            t->park_kind = 0;
++            t->park_kind = 0; t->park_deadline = 0;
+             if (!e) n++;
+             plat_log("[disp] poll wake tid=%d pipe=%u e=%d\n", t->tid, pipe_id, e);
+             continue;
+@@ -1183,13 +1212,33 @@
+         int we = thread_set_rax(t, (uint64_t)res);
+         word out[4];
+         int e = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-        t->park_kind = 0;
++        t->park_kind = 0; t->park_deadline = 0;
+         if (!e) n++;
+         plat_log("[disp] pipe wake tid=%d pipe=%u res=%ld we=%d e=%d\n", t->tid, pipe_id, res, we, e);
+     }
+     return n;
+ }
+ 
++/* ff-clock: resume threads whose park condition is satisfied: a deadline
++ * expired (futex timed wait, timed poll, nanosleep), an eventfd became
++ * readable, or a child turned into a zombie.  Called from the dispatcher
++ * idle loop and between messages, so deadlines fire even when no message
++ * arrives. */
++static void service_parks(void)
++{
++    for (int i = 0; i < MAX_THREADS; i++) {
++        struct thread *t = &threads[i];
++        if (!t->used || !t->park_kind || t->state == PR_ZOMBIE) continue;
++        long res = 0;
++        if (!core_park_service(t, &res)) continue;
++        int we = thread_set_rax(t, (uint64_t)res);
++        word out[4];
++        int re = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
++        plat_log("[disp] park resume tid=%d kind=%d res=%ld we=%d re=%d\n", t->tid, t->park_kind, res, we, re);
++        t->park_kind = 0; t->park_deadline = 0;
++    }
++}
++
+ /* ---------- deadlock diagnostics (ff-deadlock track) ---------- */
+ /* Dump every thread slot with its dispatcher-side state and the seL4 TCB
+  * saved context (readable while the thread is off-cpu: the root task is the
+@@ -1205,10 +1254,12 @@
+ {
+     for (int i = 0; i < MAX_THREADS; i++) {
+         struct thread *t = &threads[i];
+-        if (!t->used || !t->park_kind) continue;
++        /* ff-clock: only futex waiters; a spurious futex wake is legal, but
++           waking a nanosleep/poll/wait4/eventfd parker early is not. */
++        if (!t->used || t->park_kind != 1) continue;
+         word out[4];
+         int re = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-        t->park_kind = 0;
++        t->park_kind = 0; t->park_deadline = 0;
+         plat_log("[disp] futex timeout-unpark tid=%d uaddr=%lx val=%x re=%d\n",
+                  t->tid, (unsigned long)t->futex_uaddr, t->futex_val, re);
+     }
+@@ -1231,7 +1282,7 @@
+                  t->tid, (unsigned long)t->futex_uaddr, t->futex_val, cur, gr);
+         word out[4];
+         int re = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+-        t->park_kind = 0;
++        t->park_kind = 0; t->park_deadline = 0;
+         if (!re) n++;
+     }
+     return n;
+@@ -1255,21 +1306,42 @@
+             plat_log("[dl]   start_rip=%lx start_rsp=%lx never-ran=%d\n",
+                      (unsigned long)t->start_rip, (unsigned long)t->start_rsp,
+                      (t->start_rip && ctx[0] == t->start_rip && ctx[1] == t->start_rsp));
+-        /* ff-lastmile: most recent traps, newest first */
+-        for (int k = 0; k < 8; k++) {
+-            int idx = (t->hist_i - 1 - k + 16) % 8;
++        /* ff-clock: most recent traps, newest first (more of them for the
++           main thread, whose startup path is the interesting one) */
++        int hist_show = t->is_main ? 48 : 8;
++        for (int k = 0; k < hist_show; k++) {
++            int idx = (t->hist_i - 1 - k + HIST_N * 2) & (HIST_N - 1);
+             if (!t->hist_nr[idx]) break;
+-            plat_log("[dl]   h[%d] nr=%lu ret=%ld rip=%lx\n", k,
+-                     (unsigned long)t->hist_nr[idx], (long)t->hist_ret[idx],
+-                     (unsigned long)t->hist_rip[idx]);
+-        }
++            struct filemap *hfm = t->proc ? vm_find_filemap(t->proc, t->hist_rip[idx]) : 0;
++            plat_log("[dl]   h[%d] nr=%lu a1=%lx ret=%ld rip=%lx fm=%d+%lx\n", k,
++                     (unsigned long)t->hist_nr[idx], (unsigned long)t->hist_a1[idx],
++                     (long)t->hist_ret[idx], (unsigned long)t->hist_rip[idx],
++                     hfm ? (int)hfm->ff_id : -1,
++                     hfm ? (unsigned long)(hfm->file_off + (t->hist_rip[idx] - hfm->start)) : 0);
++        }
++        /* ff-clock: return-address walk of a stalled main thread: the guest
++           stack is readable while the thread is off-cpu. */
++        { static int walk_logged;
++          if (re == 0 && t->is_main && t->proc && walk_logged < 4) {
++              walk_logged++;
++              uint64_t stk[64]; int sn = (int)gmem_read(t->proc, ctx[1], stk, sizeof(stk));
++              plat_log("[dl]   stackwalk rsp=%lx n=%d\n", (unsigned long)ctx[1], sn);
++              for (int si = 0; si < 64; si++) {
++                  uint64_t v = stk[si];
++                  if (v < 0x1000) continue;
++                  struct filemap *sfm = vm_find_filemap(t->proc, v);
++                  if (!sfm) continue;
++                  plat_log("[dl]   sw[%d]=%lx fm=%d+%lx\n", si, (unsigned long)v,
++                           (int)sfm->ff_id, (unsigned long)(sfm->file_off + (v - sfm->start)));
++              }
++          } }
+     }
+ }
+-/* ff-lastmile: record one trap in the thread's history ring. */
+-static void hist_push(struct thread *t, uint64_t nr, long ret, uint64_t rip)
++/* ff-clock: record one trap in the thread's history ring. */
++static void hist_push(struct thread *t, uint64_t nr, uint64_t a1, long ret, uint64_t rip)
+ {
+-    int i = t->hist_i & 7;
+-    t->hist_nr[i] = nr ? nr : 1; t->hist_ret[i] = (uint64_t)ret; t->hist_rip[i] = rip;
++    int i = t->hist_i & (HIST_N - 1);
++    t->hist_nr[i] = nr ? nr : 1; t->hist_a1[i] = a1; t->hist_ret[i] = (uint64_t)ret; t->hist_rip[i] = rip;
+     t->hist_i++;
+ }
+ /* ff-lastmile: stall watchdog.  The park/wake state of every thread is hashed;
+@@ -1781,7 +1853,17 @@
+               uint64_t child_stack, uint64_t ptid_ptr, uint64_t ctid_ptr, int *child_pid_out)
+ {
+     (void)clone_flags;
+-    if (child_stack) { LOG("[disp] clone with child_stack=%lx -> ENOSYS\n", child_stack); return -38; }
++    /* ff-clock: a non-zero child stack is honoured (clone/vfork/posix_spawn
++       run the child on a caller-provided stack).  The address space is a
++       private copy, so the stack contents are the same VAs and the parent's
++       later writes are not seen by the child (documented vfork approximation). */
++    /* vfork copies the whole address space here: only viable for small
++       processes (e.g. BusyBox timeout).  A browser-sized vfork is declined
++       cleanly instead of exhausting frames/slots. */
++    if ((clone_flags & 0x00004000ULL /* CLONE_VFORK */) && parent->npages > 4096) {
++        LOG("[disp] vfork pid=%d npages=%d too large for eager copy -> ENOSYS\n", parent->pid, parent->npages);
++        return -38;
++    }
+     int pid; struct proc *child = alloc_proc_slot(&pid);
+     if (!child) { LOG("[disp] fork: no proc slot\n"); return -11; }
+     child->ppid = parent->pid;
+@@ -1865,7 +1947,7 @@
+         int er = page_map_guest(child, va, slot);
+         if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, va); return -12; }
+     }
+-    struct uregs cr = *regs; cr.rax = 0; cr.rip = regs->rip + 2; cr.rsp = regs->rsp; /* resume after clone syscall */
++    struct uregs cr = *regs; cr.rax = 0; cr.rip = regs->rip + 2; cr.rsp = child_stack ? child_stack : regs->rsp; /* resume after clone syscall, on the child stack if given */
+     child->last_regs = cr;
+     if (ctid_ptr) { uint32_t v = (uint32_t)pid; gmem_write(child, ctid_ptr, &v, 4); }
+     uint64_t ctx[20]; ctx_from_uregs(&cr, pt->fs_base, pt->gs_base, ctx);
+@@ -2759,6 +2841,121 @@
+     if (e == 0 && cap_out) *cap_out = slot;
+     return e;
+ }
++
++/* ---------- ff-clock: real clock (TSC calibrated against the CMOS RTC) ----------
++ * The TSC advances continuously with the guest's virtual clock; the RTC gives
++ * both a wall-clock epoch and a 1 Hz reference to calibrate the TSC rate.
++ * CLOCK_REALTIME = RTC epoch at boot + monotonic elapsed; every other clock
++ * derives from the same monotonic base, so they can never disagree or go
++ * backwards, and time keeps advancing whether or not anyone reads it. */
++static inline uint64_t rdtsc_now(void)
++{
++    uint32_t lo, hi;
++    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
++    return ((uint64_t)hi << 32) | lo;
++}
++static uint64_t ff_tsc_boot;    /* TSC at dispatcher start */
++static uint64_t ff_tsc_hz;      /* TSC ticks per second (calibrated) */
++static uint64_t ff_rt_base_ns;  /* Unix ns at ff_tsc_boot */
++static uint64_t tsc_elapsed_ns(uint64_t tsc)
++{
++    if (!ff_tsc_hz || tsc <= ff_tsc_boot) return 0;
++    uint64_t d = tsc - ff_tsc_boot;
++    /* d * 1e9 / hz without 128-bit division (no libgcc here): exact integer
++       second part + double fraction.  Error < 1 ns, monotone in d. */
++    uint64_t q = d / ff_tsc_hz, r = d % ff_tsc_hz;
++    double frac = (double)r * 1e9 / (double)ff_tsc_hz;
++    return q * 1000000000ULL + (uint64_t)frac;
++}
++uint64_t plat_mono_ns(void) { return tsc_elapsed_ns(rdtsc_now()); }
++uint64_t plat_real_ns(void) { return ff_rt_base_ns + plat_mono_ns(); }
++
++static word rtc_ioport_cap;
++static int rtc_ready;
++static int rtc_reg_read(int reg)
++{
++    int v = -1;
++    if (!rtc_ready) return -1;
++    if (io_out8c(rtc_ioport_cap, 0x70, reg)) return -1;
++    if (io_in8c(rtc_ioport_cap, 0x71, &v)) return -1;
++    return v & 0xff;
++}
++static void rtc_wait_uip(void)
++{
++    for (int i = 0; i < 100000; i++) {
++        int a = rtc_reg_read(0x0a);
++        if (a >= 0 && !(a & 0x80)) return;
++    }
++}
++static int64_t days_from_civil(int64_t y, unsigned m, unsigned d)
++{
++    y -= m <= 2;
++    int64_t era = (y >= 0 ? y : y - 399) / 400;
++    unsigned yoe = (unsigned)(y - era * 400);
++    unsigned doy = (153 * (m + (m > 2 ? (unsigned)-3 : 9)) + 2) / 5 + d - 1;
++    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
++    return era * 146097 + (int64_t)doe - 719468;
++}
++/* Unix epoch ns from the RTC, 0 if the RTC is unusable. */
++static uint64_t rtc_read_epoch_ns(void)
++{
++    rtc_wait_uip();
++    int sec = rtc_reg_read(0x00), min = rtc_reg_read(0x02), hour = rtc_reg_read(0x04);
++    int day = rtc_reg_read(0x07), mon = rtc_reg_read(0x08), year = rtc_reg_read(0x09);
++    int b = rtc_reg_read(0x0b);
++    if (sec < 0 || min < 0 || hour < 0 || day < 0 || mon < 0 || year < 0 || b < 0) return 0;
++    if (!(b & 0x04)) { /* BCD */
++        sec = (sec & 0x0f) + (sec >> 4) * 10;
++        min = (min & 0x0f) + (min >> 4) * 10;
++        int h12 = hour & 0x7f, pm = (b & 0x02) ? (hour & 0x80) : 0;
++        hour = (h12 & 0x0f) + (h12 >> 4) * 10;
++        if (pm && hour != 12) hour += 12;
++        if (!pm && hour == 12 && (b & 0x02)) hour = 0;
++        day = (day & 0x0f) + (day >> 4) * 10;
++        mon = (mon & 0x0f) + (mon >> 4) * 10;
++        year = (year & 0x0f) + (year >> 4) * 10;
++    } else if (b & 0x02) { /* binary, 12h */
++        int pm = hour & 0x80; hour &= 0x7f;
++        if (pm && hour != 12) hour += 12;
++        if (!pm && hour == 12) hour = 0;
++    }
++    int y = year >= 70 ? 1900 + year : 2000 + year;
++    if (mon < 1 || mon > 12 || day < 1 || day > 31 || hour > 23 || min > 59 || sec > 60) return 0;
++    int64_t days = days_from_civil(y, (unsigned)mon, (unsigned)day);
++    return (uint64_t)(days * 86400 + hour * 3600 + min * 60 + sec) * 1000000000ULL;
++}
++static void clock_init(void)
++{
++    ff_tsc_boot = rdtsc_now();
++    ff_tsc_hz = 0;
++    ff_rt_base_ns = 1735689600ULL * 1000000000ULL; /* 2025-01-01 fallback */
++    rtc_ready = issue_ioport_range(0x70, 0x71, &rtc_ioport_cap, "rtc-cmos") == 0;
++    if (rtc_ready) {
++        /* calibrate: measure TSC ticks across one full RTC second */
++        rtc_wait_uip();
++        int s = rtc_reg_read(0x00);
++        uint64_t t1 = 0, t2 = 0;
++        for (int i = 0; i < 4000000 && !t1; i++) { int sn = rtc_reg_read(0x00); if (sn >= 0 && sn != s) { t1 = rdtsc_now(); s = sn; } }
++        uint64_t e1 = t1 ? rtc_read_epoch_ns() : 0;
++        for (int i = 0; i < 4000000 && t1 && !t2; i++) { int sn = rtc_reg_read(0x00); if (sn >= 0 && sn != s) { t2 = rdtsc_now(); s = sn; } }
++        if (t1 && t2 && t2 > t1) {
++            uint64_t hz = t2 - t1;
++            if (hz >= 100000000ULL && hz <= 20000000000ULL) ff_tsc_hz = hz;
++        }
++        if (e1 && ff_tsc_hz) {
++            uint64_t elapsed = tsc_elapsed_ns(t1);
++            ff_rt_base_ns = e1 - elapsed;
++        }
++        LOG("[clk] rtc epoch_ns=%lu tsc_hz=%lu\n", e1, ff_tsc_hz);
++    }
++    if (!ff_tsc_hz) { ff_tsc_hz = 1000000000ULL; LOG("[clk] WARN tsc uncalibrated, assuming 1 GHz\n"); }
++    LOG("[clk] base mono0=%lu real0=%lu\n", plat_mono_ns(), plat_real_ns());
++    uint64_t a_mono = plat_mono_ns(), a_real = plat_real_ns();
++    while (plat_mono_ns() - a_mono < 10000000ULL) plat_yield(); /* 10 ms of real time */
++    uint64_t b_mono = plat_mono_ns(), b_real = plat_real_ns();
++    LOG("[clk] selfcheck dmono=%lu dreal=%lu (both must advance together)\n", b_mono - a_mono, b_real - a_real);
++}
++
+ static int page_get_addr(word cap, uint64_t *out)
+ {
+     word o[4];
+@@ -3782,6 +3979,7 @@
+             LOG("[boot] serial COM1 ready (IOPort)\n");
+         }
+     }
++    clock_init(); /* ff-clock: calibrate TSC against the RTC, set REALTIME base */
+     /* PCI config IOPort cap + FF-FS disk (virtio-blk legacy) before core_init,
+        so the file index is registered into the ramfs namespace. */
+     issue_ioport_range(0xcf8, 0xcff, &pci_ioport_cap, "pci-cfg");
+@@ -3847,6 +4045,8 @@
+             tag = o.rsi;
+             if (mi_label(tag) != 0) { idle_iters = 0; idle_unparked = 0; idle_ep_dumps = 0; break; }
+             idle_iters++;
++            plat_serial_drain();
++            service_parks();
+             if (idle_iters == 300 && !idle_unparked) { idle_unparked = 1; futex_timeout_unpark(); }
+             if ((idle_iters == 200 || idle_iters == 1000 || idle_iters == 5000 ||
+                  (idle_iters > 5000 && idle_iters % 20000 == 0)) && idle_ep_dumps < 6) {
+@@ -3872,6 +4072,8 @@
+         if (!ft) { LOG("[disp] fault label=%lu len=%lu badge=%lu no thread, ignore\n", label, len, badge); continue; }
+         struct proc *p = ft->proc;
+         loop_iters++;
++        plat_serial_drain();
++        service_parks();
+         stall_check(ft->tid);
+         if ((loop_iters & 255) == 0) reap_zombie_threads(ft->tid);
+         if ((loop_iters % 30000) == 0) {
+@@ -3901,7 +4103,7 @@
+             if (lm_trace) plat_log("[M] %lu pre tid=%d nr=%lu a1=%lx a2=%lx a3=%lx\n", (unsigned long)loop_iters, ft->tid, r.rax, r.rdi, r.rsi, r.rdx);
+             long ret = syscall_dispatch(p, ft, &r, &action);
+             if (lm_trace) plat_log("[M] %lu dsp tid=%d nr=%lu ret=%ld act=%d\n", (unsigned long)loop_iters, ft->tid, r.rax, ret, action);
+-            hist_push(ft, r.rax, ret, r.rip);
++            hist_push(ft, r.rax, r.rdi, ret, r.rip);
+             if (p->pid > 2) { extern void ring_push(uint64_t nr, uint64_t a1, uint64_t a2, uint64_t ret, uint64_t rip, uint64_t rsp); ring_push(r.rax, r.rdi, r.rsi, (uint64_t)ret, r.rip, r.rsp); }
+             if ((r.rax == 1 || r.rax == 20) && p->pid > 2 && ft->dbg_writes < 12) {
+                 ft->dbg_writes++;
+@@ -3931,6 +4133,11 @@
+             }
+             if (action == ACT_EXIT) {
+                 p->state = PR_ZOMBIE;
++                /* ff-clock: close the exiting process's file descriptors now.
++                   Linux does this at exit; keeping them until wait4() left pipe
++                   writers alive forever, so a parent reading the pipe of a
++                   dead child ($(...) command substitution) parked forever. */
++                core_on_proc_exit(p);
+                 LOG("[disp] pid=%d exited status=%d (linux wait status) last_rip=%lx last_rsp=%lx\n", p->pid, p->exit_status, ft->last_regs.rip, ft->last_regs.rsp);
+                 { uint64_t st[32]; if (gmem_read(p, ft->last_regs.rsp, st, sizeof(st)) == (int)sizeof(st))
+                     for (int si = 0; si < 32; si++) LOG("[disp] exitstk[%d]=%lx\n", si, st[si]); }
+@@ -3986,8 +4193,34 @@
+                 if (ft->park_kind == 1) {
+                     gr = gmem_read(p, ft->futex_uaddr, &cur, 4);
+                     ready = (gr == 4 && cur != ft->futex_val);
++                    { struct filemap *pfm = vm_find_filemap(p, ft->last_regs.rip);
++                      plat_log("[disp] futex park tid=%d uaddr=%lx val=%u cur=%x gr=%d suspend=%d rip=%lx fm=%d+%lx\n",
++                               ft->tid, (unsigned long)ft->futex_uaddr, (unsigned)ft->futex_val, cur, gr, se,
++                               (unsigned long)ft->last_regs.rip, pfm ? (int)pfm->ff_id : -1,
++                               pfm ? (unsigned long)(pfm->file_off + (ft->last_regs.rip - pfm->start)) : 0); }
++                    /* ff-clock diagnostic: futex word neighbourhood + guest stack
++                       return addresses of the main thread, once per distinct
++                       wait address (bounded), so the last waits before a stall
++                       are on record in order. */
++                    { static int ndiag; static uint64_t last_diag;
++                      if (ft->is_main && ndiag < 48 && ft->futex_uaddr != last_diag) {
++                        last_diag = ft->futex_uaddr; ndiag++;
++                        uint32_t fw[6]; memset(fw, 0, sizeof(fw));
++                        gmem_read(p, ft->futex_uaddr - 8, fw, sizeof(fw));
++                        plat_log("[diag] futex tid=%d uaddr=%lx words=%x %x %x %x %x %x\n", ft->tid,
++                                 (unsigned long)ft->futex_uaddr, fw[0], fw[1], fw[2], fw[3], fw[4], fw[5]);
++                        uint64_t stk[32]; int sn = (int)gmem_read(p, ft->last_regs.rsp, stk, sizeof(stk));
++                        plat_log("[diag] stack tid=%d rsp=%lx n=%d\n", ft->tid, (unsigned long)ft->last_regs.rsp, sn);
++                        for (int si = 0; si < 32; si++) {
++                            uint64_t v = stk[si];
++                            if (v < 0x1000) continue;
++                            struct filemap *sfm = vm_find_filemap(p, v);
++                            if (!sfm) continue;
++                            plat_log("[diag] stk[%d]=%lx fm=%d+%lx\n", si, (unsigned long)v,
++                                     (int)sfm->ff_id, (unsigned long)(sfm->file_off + (v - sfm->start)));
++                        }
++                    } }
+                     if (ready) plat_log("[disp] futex unpark tid=%d uaddr=%lx val=%u cur=%x suspend=%d\n", ft->tid, (unsigned long)ft->futex_uaddr, (unsigned)ft->futex_val, cur, se);
+-                    else plat_log("[disp] futex park tid=%d uaddr=%lx val=%u cur=%x gr=%d suspend=%d\n", ft->tid, (unsigned long)ft->futex_uaddr, (unsigned)ft->futex_val, cur, gr, se);
+                 } else if (ft->park_kind == 2) {
+                     long res = 0;
+                     if (plat_pipe_complete(ft, &res)) {
+@@ -4002,7 +4235,7 @@
+                     plat_log("[disp] poll %s tid=%d pipe=%u suspend=%d\n", ready ? "unpark" : "park", ft->tid, ft->park_pipe, se);
+                 }
+                 if (ready) {
+-                    ft->park_kind = 0;
++                    ft->park_kind = 0; ft->park_deadline = 0;
+                     int re = invoke(ft->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+                     (void)re;
+                     if (lm_trace) plat_log("[M] %lu pkres re=%d\n", (unsigned long)loop_iters, re);
+@@ -4014,7 +4247,7 @@
+             }
+         } else if (label == 5) { /* VMFault (tag 5 in this kernel) */
+             uint64_t ip = mr[0], addr = mr[1], prefetch = mr[2];
+-            hist_push(ft, 0xFFF5, (long)addr, ip);
++            hist_push(ft, 0xFFF5, addr, (long)addr, ip);
+             if (lm_trace) plat_log("[M] %lu vm tid=%d ip=%lx addr=%lx\n", (unsigned long)loop_iters, ft->tid, ip, addr);
+             if (vm_is_filemap(p, addr)) {
+                 /* file-backed demand: keep the log compact (one page per fault) */
+diff -Naur ck-pk-a/src/syscall_core.c ck-pk-b/src/syscall_core.c
+--- a/src/syscall_core.c	2026-12-13 19:28:53.376092940 -0300
++++ b/src/syscall_core.c	2026-12-14 09:33:27.688697071 -0300
+@@ -763,6 +763,16 @@
+ 
+ static struct pipeobj pipes[MAX_PIPES];
+ 
++/* ff-clock: real eventfd counter objects (EFD_SEMAPHORE / EFD_NONBLOCK).
++ * An openfile of kind FD_EVENTFD indexes this table through pipe_id. */
++#define MAX_EVENTFDS 32
++struct eventfd_obj {
++    uint64_t counter;
++    int flags;
++    int used;
++};
++static struct eventfd_obj eventfds[MAX_EVENTFDS];
++
+ /* current thread for blocking I/O parking (dispatcher is single-threaded) */
+ 
+ static struct thread *io_cur;
+@@ -779,6 +789,7 @@
+ }
+ 
+ static long read_to_guest(struct proc *p, int fd, uint64_t addr, uint64_t len, int use_pread, uint64_t pread_off);
++static int epoll_scan(struct proc *p, int id, uint64_t evptr, int maxev);
+ /* Satisfy a parked pipe read: if data or EOF is now available, perform the
+ 
+  * read on behalf of the sleeping thread (so it never observes a spurious
+@@ -840,7 +851,13 @@
+ 
+         else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; if (pp->readers == 0 || (ev & 4)) return 1; }
+ 
+-        else return 1; /* socket/serial/regular: let the guest re-poll */
++        else if (of->kind == FD_EVENTFD) { struct eventfd_obj *ef = &eventfds[of->pipe_id]; if ((ev & 1) && ef->counter) return 1; if (ev & 4) return 1; }
++
++        else if (of->kind == FD_SERIAL_IN) { if ((ev & 1) && plat_serial_data_ready()) return 1; }
++
++        else if (of->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; plat_net_poll((int)of->pipe_id, &rd, &wr, &hu); if ((ev & 1) && rd) return 1; if ((ev & 4) && wr) return 1; if (hu) return 1; }
++
++        else return 1; /* regular/devnull/etc.: always ready */
+ 
+     }
+ 
+@@ -848,9 +865,90 @@
+ 
+ }
+ 
++/* ff-clock: decide whether a parked thread can be resumed.  Kinds:
++ * 1 futex wait, 2 pipe read (handled by plat_pipe_wake), 3 poll,
++ * 4 nanosleep, 5 eventfd read, 6 wait4.  *result is the syscall return. */
++int core_park_service(struct thread *t, long *result)
++{
++    if (!t || !t->park_kind) return 0;
++    uint64_t now = plat_mono_ns();
++    int expired = t->park_deadline && (int64_t)(now - t->park_deadline) >= 0;
++    switch (t->park_kind) {
++    case 1: /* futex wait */
++        if (expired) { *result = -ERR_TIMEDOUT; t->park_deadline = 0; return 1; }
++        return 0;
++    case 3: /* poll: ready fd or timeout */
++        if (expired || plat_poll_ready(t)) { *result = 0; t->park_deadline = 0; return 1; }
++        return 0;
++    case 4: /* nanosleep */
++        if (expired) { *result = 0; t->park_deadline = 0; return 1; }
++        return 0;
++    case 5: { /* eventfd read */
++        struct proc *p = t->proc;
++        if (!p || !p->used || t->park_fd >= MAX_FD || !p->fds[t->park_fd]) return 0;
++        struct openfile *of = p->fds[t->park_fd];
++        if (of->kind != FD_EVENTFD || eventfds[of->pipe_id].counter == 0) return 0;
++        *result = read_to_guest(p, (int)t->park_fd, t->park_buf, 8, 0, 0);
++        return 1;
++    }
++    case 6: { /* wait4 */
++        struct proc *p = t->proc;
++        if (!p || !p->used) return 0;
++        int zpid = 0, status = 0, has_child = 0;
++        if (!plat_collect_zombie(p->pid, (int)t->park_fd, &zpid, &status, &has_child)) return 0;
++        if (t->park_buf) gmem_write(p, t->park_buf, &status, 4);
++        if (t->park_aux) { unsigned char z[144]; xs_memset(z, 0, sizeof(z)); gmem_write(p, t->park_aux, z, sizeof(z)); }
++        *result = zpid;
++        return 1;
++    }
++    case 7: { /* epoll_wait */
++        struct proc *p = t->proc;
++        if (!p || !p->used) return 0;
++        if (expired || epoll_scan(p, (int)t->park_fd, 0, 0) > 0) { *result = 0; t->park_deadline = 0; return 1; }
++        return 0;
++    }
++    }
++    return 0;
++}
++
+ 
+ static struct { int used; int fds[32]; uint32_t events[32]; uint64_t datas[32]; int n; } epolls[16];
+ 
++/* ff-clock: epoll readiness scan.  If evptr != 0 the ready events are written
++ * to the guest buffer (Linux struct epoll_event: u32 events + u64 data).
++ * Returns the number of ready fds.  Also logs the hot events (bounded) so a
++ * permanently-ready fd can be identified from the serial log. */
++static int epoll_scan(struct proc *p, int id, uint64_t evptr, int maxev)
++{
++    int count = 0;
++    for (int i = 0; i < epolls[id].n && count < maxev; i++) {
++        int fd = epolls[id].fds[i]; struct openfile *f = fd_get(p, fd);
++        int ready = 0; uint32_t sock_ev = 0;
++        if (f) {
++            if (f->kind == FD_SERIAL_IN || f->kind == FD_SERIAL_OUT) ready = plat_serial_data_ready();
++            else if (f->kind == FD_REG || f->kind == FD_DIR || f->kind == FD_DEVNULL || f->kind == FD_DEVZERO) ready = 1;
++            else if (f->kind == FD_PIPE_R) ready = pipes[f->pipe_id].count > 0 || pipes[f->pipe_id].writers == 0;
++            else if (f->kind == FD_EVENTFD) ready = eventfds[f->pipe_id].counter > 0;
++            else if (f->kind == FD_PIPE_W) ready = 1;
++            else if (f->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; plat_net_poll((int)f->pipe_id, &rd, &wr, &hu); if (rd) sock_ev |= 1; if (wr) sock_ev |= 4; if (hu) sock_ev |= 0x10; if (sock_ev & (epolls[id].events[i] | 0x10)) ready = 1; }
++        }
++        if (ready) {
++            uint32_t oev = sock_ev ? sock_ev : (epolls[id].events[i] ? epolls[id].events[i] : 1);
++            uint64_t odata = epolls[id].datas[i] ? epolls[id].datas[i] : (uint64_t)fd;
++            { static uint64_t nev; if (nev < 80 || (nev % 20000) == 0)
++                plat_log("[epoll] ev id=%d fd=%d kind=%d ev=%x data=%lx n=%lu\n", id, fd,
++                         f ? f->kind : 0xffffffffu, oev, (unsigned long)odata, (unsigned long)nev); nev++; }
++            if (evptr) {
++                unsigned char ev[16]; xs_memset(ev, 0, sizeof(ev));
++                *(uint32_t *)ev = oev; *(uint64_t *)(ev + 8) = odata;
++                if (gmem_write(p, evptr + (uint64_t)count * 16, ev, 16) < 0) return count ? count : -ERR_FAULT;
++            }
++            count++;
++        }
++    }
++    return count;
++}
++
+ static struct openfile *of_alloc(void)
+ 
+ {
+@@ -881,6 +979,8 @@
+ 
+     if (of->kind == FD_PIPE_W && of->pipe_id < MAX_PIPES) { if (pipes[of->pipe_id].writers > 0) pipes[of->pipe_id].writers--; plat_pipe_wake(of->pipe_id); }
+ 
++    if (of->kind == FD_EVENTFD && of->pipe_id < MAX_EVENTFDS) { eventfds[of->pipe_id].used = 0; eventfds[of->pipe_id].counter = 0; }
++
+     /* ff-page: last reference to a socket fd -> release the bridge slot
+      * (sends TCP FIN if it owned the single connection). */
+     if (of->kind == FD_SOCK) { plat_net_sock_release((int)of->pipe_id); }
+@@ -1019,6 +1119,8 @@
+ 
+     if (of->kind == FD_SOCK) return 1;
+ 
++    if (of->kind == FD_EVENTFD) return 1;
++
+     if (of->kind == FD_SERIAL_IN || of->kind == FD_SERIAL_OUT) return 1;
+ 
+     if (of->kind == FD_PIPE_W) return 0;
+@@ -1033,6 +1135,8 @@
+ 
+     if (of->kind == FD_SOCK) return 1;
+ 
++    if (of->kind == FD_EVENTFD) return 1;
++
+     if (of->kind == FD_SERIAL_IN || of->kind == FD_SERIAL_OUT) return 1;
+ 
+     if (of->kind == FD_PIPE_R) return 0;
+@@ -1129,6 +1233,22 @@
+ 
+     case FD_DEVZERO: xs_memset(buf, 0, len); of->pos += len; return (int)len;
+ 
++    case FD_EVENTFD: {
++        struct eventfd_obj *ef = &eventfds[of->pipe_id];
++        if (len < 8) { *err_out = -ERR_INVAL; return -1; }
++        if (ef->counter == 0) {
++            if (of->flags & O_NONBLOCK) { *err_out = -ERR_AGAIN; return -1; }
++            if (io_cur) { io_cur->park_kind = 5; io_cur->park_pipe = of->pipe_id;
++                          io_cur->park_fd = (uint32_t)fd_cur; io_cur->park_buf = addr_cur; io_cur->park_len = 8; }
++            *err_out = -ERR_INTR; return -1;
++        }
++        uint64_t v = (ef->flags & 1) ? 1 : ef->counter;
++        if (ef->flags & 1) ef->counter -= 1; else ef->counter = 0;
++        xs_memcpy(buf, &v, 8);
++        { static int nrd; if (nrd < 40) { nrd++; plat_log("[eventfd] read id=%d v=%lu left=%lu tid=%d\n", of->pipe_id, (unsigned long)v, (unsigned long)ef->counter, io_cur ? io_cur->tid : -1); } }
++        return 8;
++    }
++
+     case FD_REG: {
+ 
+         if (of->node && of->node->ff_id) {
+@@ -1230,6 +1350,17 @@
+ 
+     case FD_DEVZERO: *err_out = -ERR_NOSPC; return -1;
+ 
++    case FD_EVENTFD: {
++        struct eventfd_obj *ef = &eventfds[of->pipe_id];
++        if (len < 8) { *err_out = -ERR_INVAL; return -1; }
++        uint64_t v; xs_memcpy(&v, buf, 8);
++        if (v == 0xffffffffffffffffULL) { *err_out = -ERR_INVAL; return -1; }
++        if (ef->counter > 0xfffffffffffffffeULL - v) { *err_out = -ERR_AGAIN; return -1; }
++        ef->counter += v;
++        { static int nwr; if (nwr < 40) { nwr++; plat_log("[eventfd] write id=%d v=%lu now=%lu tid=%d\n", of->pipe_id, (unsigned long)v, (unsigned long)ef->counter, io_cur ? io_cur->tid : -1); } }
++        return 8;
++    }
++
+     case FD_REG: {
+ 
+         if (!of->dyn) { *err_out = -ERR_ACCES; return -1; }
+@@ -1406,7 +1537,7 @@
+ 
+     else if (of && of->kind == FD_DEVZERO) { type = 0x2000; mode_perm = 0x666; ino = 5002; rdev = (1ULL << 8) | 5; }
+ 
+-    else if (of && (of->kind == FD_PIPE_R || of->kind == FD_PIPE_W)) { type = 0x1000; mode_perm = 0x600; ino = 6000 + of->pipe_id; }
++    else if (of && (of->kind == FD_PIPE_R || of->kind == FD_PIPE_W || of->kind == FD_EVENTFD)) { type = 0x1000; mode_perm = 0x600; ino = 6000 + of->pipe_id; }
+ 
+     else if (of && of->kind == FD_DIR) { type = 0x4000; mode_perm = 0x1ed; size = 4096; }
+ 
+@@ -1454,7 +1585,13 @@
+ 
+     *(int64_t *)(b + 64) = (int64_t)((size + 511) / 512);
+ 
+-    /* times left zero (epoch) @72... */
++    /* ff-clock: real timestamps (x86_64 struct stat: st_atime@72, st_mtime@88,
++       st_ctime@104, each sec+nsec) instead of the 1970 epoch. */
++    {
++        uint64_t rns = plat_real_ns();
++        int64_t rs = (int64_t)(rns / 1000000000ULL), rn = (int64_t)(rns % 1000000000ULL);
++        for (int off = 72; off <= 104; off += 16) { *(int64_t *)(b + off) = rs; *(int64_t *)(b + off + 8) = rn; }
++    }
+ 
+ }
+ 
+@@ -1670,16 +1807,45 @@
+ 
+ 
+ 
+-/* ---------- anon helpers ---------- */
+-
+-static uint64_t tick_now_ms(void)
+-
++/* ---------- ff-clock: time helpers over the real TSC clock ----------
++ * Every clock derives from one monotonic source (root_main.c): REALTIME adds
++ * the fixed RTC-derived epoch offset.  No clock advances per call, none is
++ * shared between clock ids, and MONOTONIC can never go backwards. */
++static int clock_id_valid(int id) { return (id >= 0 && id <= 9) || id == 11; }
++static uint64_t clock_now_ns(int id)
++{
++    switch (id) {
++    case 0: case 5: case 8: case 11: return plat_real_ns(); /* REALTIME (+COARSE/ALARM), TAI */
++    case 2: case 3: return plat_mono_ns(); /* CPU times approximated by wall time: single vCPU, always runnable */
++    default: return plat_mono_ns();        /* MONOTONIC, RAW, COARSE, BOOTTIME, BOOTTIME_ALARM */
++    }
++}
++/* offset added to MONOTONIC to obtain clock `id` (0 for monotonic clocks) */
++static uint64_t clock_offset_ns(int id)
+ {
++    if (id == 0 || id == 5 || id == 8 || id == 11) return plat_real_ns() - plat_mono_ns();
++    return 0;
++}
+ 
+-    plat_tick_ms += 1;
+-
+-    return plat_tick_ms;
+-
++/* Clock-call instrumentation (ff-clock): first calls per id, call totals and
++ * a loud report if any clock ever moves backwards. */
++#define CLK_MAX 16
++static uint64_t clk_calls[CLK_MAX], clk_last[CLK_MAX];
++static int clk_logged[CLK_MAX];
++static void clock_note(int id, uint64_t ns)
++{
++    if (id < 0 || id >= CLK_MAX) return;
++    clk_calls[id]++;
++    if (clk_logged[id] < 6) {
++        clk_logged[id]++;
++        plat_log("[clk] id=%d sec=%lu nsec=%lu call=%lu\n", id,
++                 (unsigned long)(ns / 1000000000ULL), (unsigned long)(ns % 1000000000ULL),
++                 (unsigned long)clk_calls[id]);
++    }
++    if (clk_last[id] && ns < clk_last[id])
++        plat_log("[clk] BACKWARDS id=%d prev=%lu now=%lu call=%lu\n", id,
++                 (unsigned long)clk_last[id], (unsigned long)ns, (unsigned long)clk_calls[id]);
++    clk_last[id] = ns;
+ }
+ 
+ static long do_exit(struct proc *p, struct thread *t, int code, int *action, int group)
+@@ -1737,7 +1903,11 @@
+         if (e) return e;
+         return tid;
+     }
+-    uint64_t allowed = 0x000000ffULL | 0x01000000ULL | 0x00200000ULL | 0x00100000ULL | 0x00020000ULL | 0x00080000ULL | 0x00000400ULL | 0x00004000ULL | 0x00008000ULL;
++    uint64_t allowed = 0x000000ffULL | 0x00000100ULL | 0x01000000ULL | 0x00200000ULL | 0x00100000ULL | 0x00020000ULL | 0x00080000ULL | 0x00000400ULL | 0x00004000ULL | 0x00008000ULL;
++    /* ff-clock: CLONE_VM (0x100) + CLONE_VFORK (0x4000) are accepted: vfork()
++       and posix_spawn use CLONE_VM|CLONE_VFORK.  They are approximated as a
++       plain fork (separate address space); the child immediately execs, so the
++       only visible difference is that the parent is not blocked until exec. */
+     if (flags & ~allowed) {
+         plat_log("[disp] clone flags=%lx not supported pid=%d -> ENOSYS\n", flags, p->pid);
+         return enosys_ret(p, nr);
+@@ -2144,9 +2314,21 @@
+ 
+     case 7: case 271: { /* poll / ppoll */
+ 
+-        int64_t timeout = (nr == 7) ? (int64_t)(int32_t)a3 : -1; /* a3 is the 32-bit user timeout: sign-extend (-1 must stay -1) */
++        int64_t timeout;
++
++        if (nr == 7) timeout = (int64_t)(int32_t)a3; /* 32-bit ms timeout: sign-extend (-1 stays -1) */
++
++        else if (a3) { /* ppoll: timespec at a3 */
+ 
+-        if (nr == 271 && a3) timeout = 0; /* finite: don't actually block long */
++            uint64_t ts = 0, tn = 0;
++
++            if (gmem_read(p, a3, &ts, 8) != 8 || gmem_read(p, a3 + 8, &tn, 8) != 8) return -ERR_FAULT;
++
++            if (tn >= 1000000000ULL) return -ERR_INVAL;
++
++            timeout = (int64_t)(ts * 1000ULL + (tn + 999999ULL) / 1000000ULL);
++
++        } else timeout = -1;
+ 
+         int nfds = (int)a2;
+ 
+@@ -2180,11 +2362,13 @@
+ 
+                 else if (of->kind == FD_REG || of->kind == FD_DIR) rev = ev & (1 | 4);
+ 
+-                else if (of->kind == FD_PIPE_R) { struct pipeobj *pp = &pipes[of->pipe_id]; any_pipe = 1; if (!first_pipe) first_pipe = of->pipe_id; if (pp->count) rev |= 1; if (pp->writers == 0) rev |= 0x10; }
++                else if (of->kind == FD_PIPE_R) { struct pipeobj *pp = &pipes[of->pipe_id]; any_pipe = 1; first_pipe = of->pipe_id; if (pp->count) rev |= 1; if (pp->writers == 0) rev |= 0x10; }
++
++                else if (of->kind == FD_EVENTFD) { struct eventfd_obj *ef = &eventfds[of->pipe_id]; any_pipe = 1; first_pipe = of->pipe_id; if ((ev & 1) && ef->counter) rev |= 1; if (ev & 4) rev |= 4; }
+ 
+                 else if (of->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; any_sock = 1; plat_net_poll((int)of->pipe_id, &rd, &wr, &hu); if ((ev & 1) && rd) rev |= 1; if ((ev & 4) && wr) rev |= 4; if ((ev & 0x10) && hu) rev |= 0x10; if (hu && !rd) rev |= 0x11; }
+ 
+-                else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; any_pipe = 1; if (!first_pipe) first_pipe = of->pipe_id; if (pp->readers == 0) rev |= 8; else rev |= 4; }
++                else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; any_pipe = 1; first_pipe = of->pipe_id; if (pp->readers == 0) rev |= 8; else rev |= 4; }
+ 
+                 *(short *)(pf + 6) = rev;
+ 
+@@ -2198,57 +2382,37 @@
+ 
+             if (timeout == 0) return 0;
+ 
+-            if (timeout > 0) {
+-
+-                /* Serial console: block until input arrives instead of
+-                   returning a spurious timeout. BusyBox ash line-editing
+-                   polls stdin after its ESC[6n cursor query; an instant
+-                   timeout made it treat the prompt as EOF and exit (and
+-                   init respawn loop). A real tty user simply types, so
+-                   waiting for the first byte matches interactive use. */
+-                if (any_serial_in) {
+-
+-                    while (!plat_serial_data_ready()) plat_yield();
+-
+-                    continue;
++            /* Serial console: block until input arrives instead of
++               returning a spurious timeout. BusyBox ash line-editing
++               polls stdin after its ESC[6n cursor query; an instant
++               timeout made it treat the prompt as EOF and exit (and
++               init respawn loop). A real tty user simply types, so
++               waiting for the first byte matches interactive use. */
++            if (any_serial_in && !any_sock && !any_pipe) {
+ 
+-                }
+-
+-                if (any_sock && ++sock_spins <= 12) continue; /* ff-page: bounded socket re-pump */
+-
+-                if (any_pipe && !any_sock) { /* ff-lastmile: block in poll until a pipe wakes us */
+-                    t->park_kind = 3; t->park_pipe = first_pipe; t->park_buf = a1; t->park_len = (uint64_t)nfds;
+-                    plat_log("[poll] park tid=%d fds=%d pipe=%u tmo=%ld\n", t->tid, nfds, first_pipe, (long)timeout);
+-                    return 0;
+-                }
+-
+-                for (int spin = 0; spin < 30; spin++) { plat_yield(); if (any_serial_in && plat_serial_data_ready()) break; }
++                while (!plat_serial_data_ready()) plat_yield();
+ 
+-                return 0;
++                continue; /* recompute revents, byte is buffered */
+ 
+             }
+ 
+-            /* infinite: wait (without consuming) for serial input */
++            if (any_sock && ++sock_spins <= (timeout > 0 ? 12 : 2000)) { plat_yield(); continue; }
+ 
+-            if (any_serial_in) {
++            if (!any_sock) { /* park until an fd is ready or the deadline expires */
+ 
+-                while (!plat_serial_data_ready()) plat_yield();
+-
+-                continue; /* recompute revents with byte still in UART */
++                t->park_kind = 3; t->park_pipe = first_pipe; t->park_buf = a1; t->park_len = (uint64_t)nfds;
+ 
+-            }
++                t->park_deadline = timeout > 0 ? plat_mono_ns() + (uint64_t)timeout * 1000000ULL : 0;
+ 
+-            if (any_sock && ++sock_spins <= 2000) { plat_yield(); continue; } /* ff-page: block-poll socket */
++                plat_log("[poll] park tid=%d fds=%d pipe=%u tmo=%ld\n", t->tid, nfds, first_pipe, (long)timeout);
+ 
+-            if (any_pipe && !any_sock) { /* ff-lastmile: block in poll until a pipe wakes us */
+-                t->park_kind = 3; t->park_pipe = first_pipe; t->park_buf = a1; t->park_len = (uint64_t)nfds;
+-                plat_log("[poll] park tid=%d fds=%d pipe=%u tmo=-1\n", t->tid, nfds, first_pipe);
+                 return 0;
++
+             }
+ 
+             plat_yield();
+ 
+-            return 0; /* non-serial infinite poll: spurious wakeup (EINTR-like via 0) */
++            return 0; /* socket-only poll: spurious wakeup, guest re-polls */
+ 
+         }
+ 
+@@ -2993,25 +3157,33 @@
+ 
+     }
+ 
+-    case 35: case 230: { /* nanosleep / clock_nanosleep */
+-
+-        /* a1=clockid(a1 for 230), req ptr differs: nanosleep(req,rem) a1=req; clock_nanosleep(clock,flags,req,rem) req=a3 */
++    case 35: case 230: { /* nanosleep / clock_nanosleep: real sleep via parked deadline */
+ 
++        /* nanosleep(req,rem): a1=req a2=rem.  clock_nanosleep(clk,flags,req,rem):
++           a1=clk a2=flags a3=req a4=rem. */
+         uint64_t reqptr = (nr == 35) ? a1 : a3;
+-
+         uint64_t remptr = (nr == 35) ? a2 : a4;
+ 
+         uint64_t sec = 0, nsec = 0;
++        if (!reqptr || gmem_read(p, reqptr, &sec, 8) != 8 || gmem_read(p, reqptr + 8, &nsec, 8) != 8) return -ERR_FAULT;
++        if (nsec >= 1000000000ULL) return -ERR_INVAL;
+ 
+-        if (reqptr && gmem_read(p, reqptr, &sec, 8) == 8) gmem_read(p, reqptr + 8, &nsec, 8);
+-
+-        uint64_t ms = sec * 1000 + nsec / 1000000;
+-
+-        plat_tick_ms += ms > 100000 ? 100000 : ms; /* virtualise sleep: do not actually wait */
+-
+-        if (remptr) { uint64_t z = 0; gmem_write(p, remptr, &z, 8); gmem_write(p, remptr + 8, &z, 8); }
+-
+-        return 0;
++        uint64_t dur = sec * 1000000000ULL + nsec;
++        uint64_t deadline;
++        if (nr == 230 && (a2 & 1)) { /* TIMER_ABSTIME */
++            int id = (int)a1;
++            if (!clock_id_valid(id)) return -ERR_INVAL;
++            uint64_t now = clock_now_ns(id);
++            if (dur <= now) return 0;
++            deadline = plat_mono_ns() + (dur - now);
++        } else {
++            deadline = plat_mono_ns() + dur;
++        }
++        if (remptr) { uint64_t z = 0; if (gmem_write(p, remptr, &z, 8) < 0 || gmem_write(p, remptr + 8, &z, 8) < 0) return -ERR_FAULT; }
++        if (dur == 0) return 0;
++        t->park_kind = 4; t->park_deadline = deadline;
++        plat_log("[clk] nanosleep tid=%d dur=%lu deadline=%lu\n", t->tid, (unsigned long)dur, (unsigned long)deadline);
++        return 0; /* reply 0, then the TCB is suspended until the deadline expires */
+ 
+     }
+ 
+@@ -3307,11 +3479,11 @@
+ 
+         if (stack && !ssize) stack_top = stack;
+ 
+-        if (flags & 0x00010000ULL) return do_clone(p, t, r, nr, flags, stack_top, ptid, ctid, tls);
++        { static int n3; if (n3 < 20) { n3++; plat_log("[disp] clone3 flags=%lx stack=%lx ssize=%lx ctid=%lx ptid=%lx\n", flags, stack, ssize, ctid, ptid); } }
+ 
+-        if (ssize) return enosys_ret(p, nr);
++        if (flags & 0x00010000ULL) return do_clone(p, t, r, nr, flags, stack_top, ptid, ctid, tls);
+ 
+-        return do_clone(p, t, r, nr, flags, 0, ptid, ctid, 0);
++        return do_clone(p, t, r, nr, flags, stack_top, ptid, ctid, 0);
+ 
+     }
+ 
+@@ -3399,31 +3571,32 @@
+ 
+         int target = (int)a1; uint64_t statusptr = a2; int options = (int)a3; uint64_t rusage = a4;
+ 
+-        for (int iter = 0; iter < 64; iter++) {
++        int zpid = 0, status = 0, has_child = 0;
+ 
+-            int zpid = 0, status = 0, has_child = 0;
++        int got = plat_collect_zombie(p->pid, target, &zpid, &status, &has_child);
+ 
+-            int got = plat_collect_zombie(p->pid, target, &zpid, &status, &has_child);
++        if (got) {
+ 
+-            if (got) {
++            if (statusptr && gmem_write(p, statusptr, &status, 4) < 0) return -ERR_FAULT;
+ 
+-                if (statusptr && gmem_write(p, statusptr, &status, 4) < 0) return -ERR_FAULT;
++            if (rusage) { unsigned char z[144]; xs_memset(z, 0, sizeof(z)); gmem_write(p, rusage, z, sizeof(z)); }
+ 
+-                if (rusage) { unsigned char z[144]; xs_memset(z, 0, sizeof(z)); gmem_write(p, rusage, z, sizeof(z)); }
++            return zpid;
+ 
+-                return zpid;
+-
+-            }
++        }
+ 
+-            if (!has_child) return -ERR_CHILDECHILD;
++        if (!has_child) return -ERR_CHILDECHILD;
+ 
+-            if (options & 1) return 0; /* WNOHANG */
++        if (options & 1) return 0; /* WNOHANG */
+ 
+-            plat_yield();
++        /* ff-clock: block properly.  Reply 0, then the TCB is suspended; when a
++           child becomes a zombie service_parks() collects it, writes the status
++           and resumes the thread with RAX = child pid. */
++        t->park_kind = 6; t->park_fd = (uint32_t)target; t->park_buf = statusptr; t->park_aux = rusage;
+ 
+-        }
++        plat_log("[disp] wait4 park tid=%d target=%d\n", t->tid, target);
+ 
+-        return -ERR_INTR;
++        return 0;
+ 
+     }
+ 
+@@ -4025,17 +4198,21 @@
+ 
+     case 95: { uint64_t old = p->umask; p->umask = a1; return (long)old; }
+ 
+-    case 96: { /* gettimeofday */
++    case 96: { /* gettimeofday: tv at a1, tz unused */
+ 
+-        uint64_t ms = tick_now_ms();
++        uint64_t ns = plat_real_ns();
+ 
+-        int64_t sec = 1735689600LL + (int64_t)(ms / 1000);
++        int64_t sec = (int64_t)(ns / 1000000000ULL);
+ 
+-        int64_t usec = (int64_t)((ms % 1000) * 1000);
++        int64_t usec = (int64_t)((ns % 1000000000ULL) / 1000ULL);
+ 
+-        if (a1 && gmem_write(p, a1, &sec, 8) < 0) return -ERR_FAULT;
++        if (a1) {
+ 
+-        if (a2 && gmem_write(p, a2 + 8, &usec, 8) < 0) return -ERR_FAULT;
++            if (gmem_write(p, a1, &sec, 8) < 0) return -ERR_FAULT;
++
++            if (gmem_write(p, a1 + 8, &usec, 8) < 0) return -ERR_FAULT;
++
++        }
+ 
+         return 0;
+ 
+@@ -4083,7 +4260,7 @@
+ 
+         unsigned char si[112]; xs_memset(si, 0, sizeof(si));
+ 
+-        *(int64_t *)(si + 0) = (int64_t)(tick_now_ms() / 1000);
++        *(int64_t *)(si + 0) = (int64_t)(plat_mono_ns() / 1000000000ULL);
+ 
+         *(int64_t *)(si + 8) = 0xC0000000LL; /* totalram 3G */
+ 
+@@ -4101,9 +4278,9 @@
+ 
+     case 100: { /* times */
+ 
+-        if (a1) { uint64_t z[5]; z[0] = z[1] = z[2] = z[3] = tick_now_ms() / 10; z[4] = 100; if (gmem_write(p, a1, z, 40) < 0) return -ERR_FAULT; }
++        if (a1) { uint64_t z[5]; uint64_t t = plat_mono_ns() / 10000000ULL; z[0] = z[1] = z[2] = z[3] = t; z[4] = 100; if (gmem_write(p, a1, z, 40) < 0) return -ERR_FAULT; }
+ 
+-        return (long)(tick_now_ms() / 10);
++        return (long)(plat_mono_ns() / 10000000ULL);
+ 
+     }
+ 
+@@ -4448,9 +4625,7 @@
+ 
+     case 201: { /* time */
+ 
+-        uint64_t ms = tick_now_ms();
+-
+-        uint64_t sec = 1735689600ULL + ms / 1000;
++        uint64_t sec = plat_real_ns() / 1000000000ULL;
+ 
+         if (a1 && gmem_write(p, a1, &sec, 8) < 0) return -ERR_FAULT;
+ 
+@@ -4484,16 +4659,25 @@
+             /* no other thread could ever wake us: report spurious EAGAIN */
+             if (plat_thread_count_alive(p) <= 1) return -ERR_AGAIN;
+ 
+-            /* ff-lastmile: timed wait.  The dispatcher has no real clock, so
+-               parking with a timeout would sleep forever (the deadline is
+-               never checked).  Report ETIMEDOUT right away instead: the
+-               caller re-checks its deadline with clock_gettime, whose fake
+-               clock advances on every call, so the timer eventually expires
+-               and the wait loop makes progress. */
++            /* ff-clock: timed wait with a real deadline.  The TCB is suspended
++               after the reply and resumed by a FUTEX_WAKE or by the dispatcher
++               when the deadline expires (service_parks -> core_park_service,
++               which returns -ETIMEDOUT). */
+             if (a4) {
+-                static int ntw[MAX_PROC]; int pi = p->pid & (MAX_PROC-1);
+-                if (ntw[pi] < 32) { ntw[pi]++; plat_log("[futex] timed-wait tid=%d uaddr=%lx val=%x tmo=%lx -> ETIMEDOUT\n", t->tid, uaddr, val, (unsigned long)a4); }
+-                return -ERR_TIMEDOUT;
++                uint64_t ts = 0, tn = 0;
++                if (gmem_read(p, a4, &ts, 8) != 8 || gmem_read(p, a4 + 8, &tn, 8) != 8) return -ERR_FAULT;
++                if (tn >= 1000000000ULL) return -ERR_INVAL;
++                uint64_t dur_ns = ts * 1000000000ULL + tn;
++                uint64_t now_ns = (op == 9 && (a2 & 256)) ? plat_real_ns() : plat_mono_ns();
++                uint64_t deadline;
++                if (op == 9) { /* WAIT_BITSET: absolute time */
++                    if (dur_ns <= now_ns) return -ERR_TIMEDOUT;
++                    deadline = plat_mono_ns() + (dur_ns - now_ns);
++                } else deadline = plat_mono_ns() + dur_ns;
++                t->park_kind = 1; t->futex_uaddr = uaddr; t->futex_val = val;
++                t->park_deadline = deadline;
++                plat_log("[futex] park-timed tid=%d uaddr=%lx val=%x deadline=%lu\n", t->tid, uaddr, val, (unsigned long)deadline);
++                return 0;
+             }
+ 
+             /* Park: root_main replies normally and then suspends this TCB.
+@@ -4573,7 +4757,8 @@
+ 
+         of->kind = FD_EPOLL; of->pipe_id = (uint32_t)id;
+ 
+-        return fd_install(p, of, (nr == 291 && (a1 & 0x80000)) != 0);
++        { long efd = fd_install(p, of, (nr == 291 && (a1 & 0x80000)) != 0);
++          plat_log("[epoll] create id=%d fd=%ld\n", id, efd); return efd; }
+ 
+     }
+ 
+@@ -4605,6 +4790,10 @@
+ 
+                 epolls[id].fds[found] = fd; epolls[id].events[found] = ev; epolls[id].datas[found] = data;
+ 
++                { static int nctl; if (nctl < 120) { nctl++; struct openfile *cf = fd_get(p, fd);
++                    plat_log("[epoll] ctl id=%d op=%d fd=%d kind=%d ev=%x data=%lx\n", id, op, fd,
++                             cf ? cf->kind : 0xffffffffu, ev, (unsigned long)data); } }
++
+                 return 0;
+ 
+             }
+@@ -4633,49 +4822,23 @@
+ 
+         if (nr == 281) tmo = (int64_t)a5;
+ 
+-        int count = 0;
+-
+-        for (int i = 0; i < epolls[id].n && count < maxev; i++) {
+-
+-            int fd = epolls[id].fds[i]; struct openfile *f = fd_get(p, fd);
+-
+-            int ready = 0; uint32_t sock_ev = 0;
+-
+-            if (f) {
+-
+-                if (f->kind == FD_SERIAL_IN || f->kind == FD_SERIAL_OUT) ready = plat_serial_data_ready();
+-
+-                else if (f->kind == FD_REG || f->kind == FD_DIR || f->kind == FD_DEVNULL || f->kind == FD_DEVZERO) ready = 1;
+-
+-                else if (f->kind == FD_PIPE_R) ready = pipes[f->pipe_id].count > 0 || pipes[f->pipe_id].writers == 0;
+-
+-                else if (f->kind == FD_PIPE_W) ready = 1;
+-
+-                else if (f->kind == FD_SOCK) { int rd = 0, wr = 0, hu = 0; plat_net_poll((int)f->pipe_id, &rd, &wr, &hu); if (rd) sock_ev |= 1; if (wr) sock_ev |= 4; if (hu) sock_ev |= 0x10; if (sock_ev & (epolls[id].events[i] | 0x10)) ready = 1; }
+-
+-            }
+-
+-            if (ready) {
+-
+-                unsigned char ev[16]; xs_memset(ev, 0, sizeof(ev));
++        int count = epoll_scan(p, id, evptr, maxev);
+ 
+-                *(uint32_t *)ev = sock_ev ? sock_ev : (epolls[id].events[i] ? epolls[id].events[i] : 1);
++        if (count < 0) return (long)count;
+ 
+-                *(uint64_t *)(ev + 8) = epolls[id].datas[i] ? epolls[id].datas[i] : (uint64_t)fd;
+-
+-                if (gmem_write(p, evptr + (uint64_t)count * 16, ev, 16) < 0) return -ERR_FAULT;
+-
+-                count++;
++        if (count) return count;
+ 
+-            }
++        if (tmo == 0) return 0;
+ 
+-        }
++        /* ff-clock: park until an fd becomes ready or the timeout expires
++           (service_parks resumes us; the guest re-runs epoll_wait). */
++        t->park_kind = 7; t->park_fd = (uint32_t)id; t->park_buf = evptr; t->park_len = (uint64_t)maxev;
+ 
+-        if (count) return count;
++        t->park_deadline = tmo > 0 ? plat_mono_ns() + (uint64_t)tmo * 1000000ULL : 0;
+ 
+-        if (tmo == 0) return 0;
++        plat_log("[epoll] park tid=%d id=%d tmo=%ld n=%d\n", t->tid, id, (long)tmo, epolls[id].n);
+ 
+-        return 0; /* finite/infinite approximated: don't block epoll (callers re-wait) */
++        return 0;
+ 
+     }
+ 
+@@ -4695,15 +4858,15 @@
+ 
+     case 228: { /* clock_gettime */
+ 
+-        uint64_t clk = a1;
++        int id = (int)a1;
+ 
+-        uint64_t ms = tick_now_ms();
++        if (!clock_id_valid(id)) return -ERR_INVAL;
+ 
+-        int64_t sec, nsec;
++        uint64_t ns = clock_now_ns(id);
+ 
+-        if (clk == 0) { sec = 1735689600LL + (int64_t)(ms / 1000); nsec = (int64_t)((ms % 1000) * 1000000ULL); }
++        clock_note(id, ns);
+ 
+-        else { sec = (int64_t)(ms / 1000); nsec = (int64_t)((ms % 1000) * 1000000ULL); }
++        int64_t sec = (int64_t)(ns / 1000000000ULL), nsec = (int64_t)(ns % 1000000000ULL);
+ 
+         if (gmem_write(p, a2, &sec, 8) < 0) return -ERR_FAULT;
+ 
+@@ -4715,9 +4878,13 @@
+ 
+     case 229: { /* clock_getres */
+ 
+-        uint64_t v[2] = { 0, 1000000 };
++        int id = (int)a1;
++
++        if (!clock_id_valid(id)) return -ERR_INVAL;
++
++        uint64_t v[2] = { 0, 1 }; /* TSC-derived: 1 ns */
+ 
+-        if (gmem_write(p, a2, v, 16) < 0) return -ERR_FAULT;
++        if (a2 && gmem_write(p, a2, v, 16) < 0) return -ERR_FAULT;
+ 
+         return 0;
+ 
+@@ -4837,19 +5004,23 @@
+ 
+     /* 281 epoll_pwait handled in epoll block above */
+ 
+-    case 284: case 290: { /* eventfd/eventfd2 */
++    case 284: case 290: { /* eventfd/eventfd2: real counter object */
+ 
+-        int id = -1; for (int i = 0; i < MAX_PIPES; i++) if (!pipes[i].used) { id = i; break; }
++        int id = -1; for (int i = 0; i < MAX_EVENTFDS; i++) if (!eventfds[i].used) { id = i; break; }
+ 
+         if (id < 0) return -ERR_NFILE;
+ 
+-        xs_memset(&pipes[id], 0, sizeof(pipes[id])); pipes[id].used = 1; pipes[id].readers = 1; pipes[id].writers = 1;
++        uint32_t eflags = (nr == 290) ? (uint32_t)a2 : 0;
+ 
+-        struct openfile *of = of_alloc(); if (!of) return -ERR_NFILE;
++        eventfds[id].used = 1; eventfds[id].counter = a1; eventfds[id].flags = (int)eflags;
++
++        struct openfile *of = of_alloc(); if (!of) { eventfds[id].used = 0; return -ERR_NFILE; }
++
++        of->kind = FD_EVENTFD; of->pipe_id = (uint32_t)id; of->flags = (eflags & 0x800) ? O_NONBLOCK : 0;
+ 
+-        of->kind = FD_PIPE_R; of->pipe_id = (uint32_t)id; /* eventfd approximated as pipe */
++        plat_log("[eventfd] id=%d init=%lu flags=%lx\n", id, (unsigned long)a1, (unsigned long)eflags);
+ 
+-        return fd_install(p, of, (nr == 290 && (a3 & 0x80000)) != 0);
++        return fd_install(p, of, (eflags & 0x80000) != 0);
+ 
+     }
+ 
+diff -Naur ck-pk-a/src/syscall_core.h ck-pk-b/src/syscall_core.h
+--- a/src/syscall_core.h	2026-12-13 19:28:05.975387085 -0300
++++ b/src/syscall_core.h	2026-12-14 09:20:05.165476931 -0300
+@@ -42,7 +42,8 @@
+ enum node_type { NODE_DIR = 0, NODE_FILE = 1, NODE_SYMLINK = 2, NODE_DEV = 3 };
+ enum fd_kind { FD_NONE = 0, FD_REG, FD_DIR, FD_SYMLINK, FD_SERIAL_IN, FD_SERIAL_OUT,
+                FD_DEVNULL, FD_DEVZERO, FD_PIPE_R, FD_PIPE_W, FD_EPOLL, FD_TMPFILE,
+-               FD_SOCK /* ff-page: F5 network bridge socket (stream=TCP, dgram=DNS emu) */ };
++               FD_SOCK, /* ff-page: F5 network bridge socket (stream=TCP, dgram=DNS emu) */
++               FD_EVENTFD /* ff-clock: real eventfd counter object (syscall_core.c) */ };
+ 
+ struct ramnode {
+     const char *path;          /* absolute without leading '/', "" = root */
+@@ -188,6 +189,7 @@
+  * so the dispatcher can resolve the faulting thread.  The "main" thread
+  * keeps the historical tid == pid. */
+ struct seccomp_filter;   /* syscall_core.c: installed cBPF programs */
++#define HIST_N 64       /* per-thread trap history ring (ff-clock) */
+ struct thread {
+     int used;
+     int tid;
+@@ -207,13 +209,18 @@
+     uint64_t park_buf, park_len;
+     uint32_t futex_val;
+     uint64_t futex_uaddr;
++    /* ff-clock: absolute deadline (monotonic ns) for a parked thread:
++     * futex timed wait, timed poll, nanosleep, or 0 = no timeout. */
++    uint64_t park_deadline;
++    uint64_t park_aux;   /* ff-clock: rusage pointer for wait4 parking */
+     /* deadlock diagnostics: initial context written at thread start, so a
+      * dump can tell "never ran" (regs unchanged) from "stuck at rip". */
+     uint64_t start_rip, start_rsp;
+     int dbg_reads;
+     int dbg_writes;
+-    /* ff-lastmile: ring of the last 8 traps of this thread (nr, ret, rip). */
+-    uint64_t hist_nr[8], hist_ret[8], hist_rip[8];
++    /* ff-clock: ring of the last HIST_N traps of this thread
++     * (nr, a1, ret, rip), dumped newest-first by dbg_threads. */
++    uint64_t hist_nr[HIST_N], hist_a1[HIST_N], hist_ret[HIST_N], hist_rip[HIST_N];
+     int hist_i;
+     /* seccomp: filters newest-first (Linux keeps one stack per thread,
+      * copied on fork/CLONE_THREAD); no_new_privs gates installation. */
+@@ -291,7 +298,16 @@
+ int  vm_demand_page(struct proc *p, uint64_t addr); /* root_main.c */
+ void core_on_proc_exit(struct proc *p);              /* close refs etc (core) */
+ void plat_mark_exit(struct proc *p, int status);
+-extern uint64_t plat_tick_ms;
++/* ff-clock: real time sources (root_main.c). plat_mono_ns is CLOCK_MONOTONIC
++ * (TSC since dispatcher start), plat_real_ns is CLOCK_REALTIME (RTC epoch at
++ * boot + monotonic elapsed). Both advance continuously, never per call. */
++uint64_t plat_mono_ns(void);
++uint64_t plat_real_ns(void);
++/* ff-clock: drain the COM1 RX FIFO into the dispatcher's input ring. */
++void plat_serial_drain(void);
++/* ff-clock: complete a parked thread (deadline/fd/child) on the core side.
++ * Returns 1 and *result when the thread can be resumed. */
++int core_park_service(struct thread *t, long *result);
+ /* ---- ff-page: F5 network bridge (root_main.c) ----
+  * All plat_net_* return >=0 on success or a negative Linux errno.
+  * slot indexes a bridge-side socket object (openfile.pipe_id).

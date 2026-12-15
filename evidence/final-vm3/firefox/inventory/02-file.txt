@@ -1,0 +1,3 @@
+/usr/lib/firefox/firefox:     ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.6.32, BuildID[sha1]=af746bcfabe09a6583c98cfa562cb415ca1461b3, stripped
+/usr/lib/firefox/firefox-bin: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 2.6.32, BuildID[sha1]=6e5ab878bed2ddaed871949b401c508ec1a4b77e, stripped
+/usr/lib/firefox/libxul.so:   ELF 64-bit LSB shared object, x86-64, version 1 (SYSV), dynamically linked, BuildID[sha1]=21af416bb42854c3b917452449fced5ca1a71da7, stripped

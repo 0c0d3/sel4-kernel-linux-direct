@@ -1,0 +1,348 @@
+--- a/src/root_main.c	2026-12-14 19:55:00.500465328 -0300
++++ b/src/root_main.c	2026-12-14 19:55:00.502819113 -0300
+@@ -2478,6 +2478,10 @@
+     if (!owner) { delete_cap(cap); shm_view_frees++; } /* minted view: free the copy */
+     else shm_owner_unmaps++;                          /* master kept as page cache */
+     if (c->refs) c->refs--;               /* master stays cached at refs==0 */
++    /* ff-stable: if the inode is gone (dyn slot freed or reused with a new
++       ino), no future mapping can find this master: drop it at refs==0
++       instead of keeping it as page cache forever. */
++    if (!c->refs && (c->dyn_id >= MAX_DYN_NODES || !dyn_nodes[c->dyn_id].used || dyn_nodes[c->dyn_id].ino != c->ino)) shm_drop_master(c);
+     if (((shm_view_frees + shm_owner_unmaps) & 255) == 0) shm_stats("unmap");
+     return 1;
+ }
+@@ -2657,7 +2661,7 @@
+  * RAMFS_ARENA_LARGE LargePages hold the lazily expanded ramfs files
+  * (ff-cnode): 16 MiB for the whole embedded rootfs at 8 caps. */
+ #define RAMFS_ARENA_LARGE 8
+-#define DYNPOOL_ARENA_LARGE 8   /* 16 MiB for /dev/shm + /tmp dyn files (was 1 MiB in BSS) */
++#define DYNPOOL_ARENA_LARGE 16  /* 32 MiB for /dev/shm + /tmp dyn files (ff-stable: 8 filled at ~400 s even with only 3.4 MiB live; buffers are now recycled too) */
+ static unsigned char *ramfs_arena_base;
+ static uint64_t ramfs_arena_used;
+ unsigned char *plat_ramfs_alloc(uint64_t len)
+@@ -4441,7 +4445,12 @@
+                 }
+                 if (idle_iters == 200 || idle_iters == 1000)
+                     plat_log("[dl] idle=%d live=%d parked=%d deadlines=%d\n", idle_iters, nlive, npark, ndead);
+-                if (!gecko_dumped && ((npark == nlive && nlive > 0 && ndead == 0 && idle_iters >= 5000) || idle_iters >= 20000))
++                /* ff-stable: only dump when nothing can wake on its own.  With
++                   parked threads that hold a deadline (timers) the idle is a
++                   normal wait: boot 3 tripped the old idle>=20000 branch at a
++                   ~12 s timer wait (39 parked, 9 deadlines) and the driver
++                   stopped on a false stall. */
++                if (!gecko_dumped && ndead == 0 && ((npark == nlive && nlive > 0 && idle_iters >= 5000) || idle_iters >= 20000))
+                     gecko_stall_dump(0, idle_iters);
+             }
+             plat_yield();
+@@ -4552,6 +4561,15 @@
+                 reply0();
+                 continue;
+             }
++            /* ff-stable: the thread may have been reaped (TCB cap deleted and
++               slot freed) while its fault message was still queued; resuming
++               it then invoked a null cap (decodeInvocation, WriteRegisters
++               err=2) or, worse, a recycled TCB.  Nothing to resume/reply to:
++               deleting the TCB already cancelled the pending reply. */
++            if (!ft->used || ft->state == PR_FREE || !ft->tcb_cap) {
++                LOG("[disp] resume-skip dead thread tid=%d cap=%u state=%d nr=%lu\n", ft->tid, (unsigned)ft->tcb_cap, ft->state, r.rax);
++                continue;
++            }
+             struct uregs nr = r; nr.rax = (uint64_t)ret;
+             nr.rip = r.rip + 2; /* FaultIP = syscall/int insn addr; resume after it */
+             /* Guest `syscall` insns are patched at build time to `int 0xC8`
+--- a/src/syscall_core.c	2026-12-14 19:55:00.513352077 -0300
++++ b/src/syscall_core.c	2026-12-14 19:55:00.517201289 -0300
+@@ -226,6 +226,8 @@
+ 
+ static uint64_t next_ino = 100000;
+ 
++static uint64_t core_boot_ns; /* ff-stable: stable per-boot timestamp for stat */
++
+ static unsigned char bounce[4096];
+ 
+ 
+@@ -366,7 +368,7 @@
+ 
+     for (int i = 0; i < MAX_DYN_NODES; i++)
+ 
+-        if (dyn_nodes[i].used && !xs_strcmp(dyn_nodes[i].path, path_nolead)) { *node_out = 0; *dyn_out = &dyn_nodes[i]; return 0; }
++        if (dyn_nodes[i].used && !dyn_nodes[i].unlinked && !xs_strcmp(dyn_nodes[i].path, path_nolead)) { *node_out = 0; *dyn_out = &dyn_nodes[i]; return 0; }
+ 
+     return -ERR_NOENT;
+ 
+@@ -715,25 +717,110 @@
+ 
+ }
+ 
++static void dyn_pool_free(unsigned char *ptr, uint64_t sz);
++
++/* ff-stable: a dynnode lives while any open file refers to it.  unlink() only
++ * marks it dead; the slot is reused when the last openfile is released.
++ * Reusing it earlier made an fd (and later mmaps of it) point at a different
++ * file with a different ino, so a MAP_SHARED read-only view of a shm file
++ * could be backed by another file's page-cache masters: Firefox then read a
++ * torn SharedMap and died in MOZ_RELEASE_ASSERT(!buffer.error()). */
++static void dyn_release(struct dynnode *d)
++{
++    if (!d) return;
++
++    if (d->open_refs > 0) d->open_refs--;
++
++    if (d->unlinked && d->open_refs <= 0) {
++
++        vm_shm_forget_dyn((int)(d - dyn_nodes), d->ino);
++
++        if (d->owned) dyn_pool_free(d->data, d->cap); /* recycle the file buffer */
++
++        xs_memset(d, 0, sizeof(*d)); /* used=0: slot free for a new ino */
++
++    }
++}
++
++static void dyn_unlink_node(struct dynnode *d)
++{
++    if (!d) return;
++
++    d->unlinked = 1;
++
++    if (d->open_refs <= 0) dyn_release(d);
++}
++
++static void dyn_ref(struct dynnode *d) { if (d) d->open_refs++; }
++
++/* ff-stable: the dyn arena is a bump allocator, so every ftruncate/fallocate
++ * of a /dev/shm or /tmp file leaked its buffer forever.  Firefox reached the
++ * 16 MiB ceiling at ~400 s with only 3.4 MiB of live node caps and died in
++ * SharedFontList ("failed to create shared memory", fallocate ENOSPC).
++ * Freed blocks are recycled through per-size-class free lists; sizes are
++ * powers of two, so the class is the exact block size. */
++#define DYN_CLASSES 40
++static unsigned char *dyn_free_list[DYN_CLASSES];
++static int dyn_size_class(uint64_t sz)
++{
++    int c = 0;
++    while (c < DYN_CLASSES - 1 && (1ULL << c) < sz) c++;
++    return c;
++}
++static void dyn_pool_free(unsigned char *ptr, uint64_t sz)
++{
++    if (!ptr || !sz || !dyn_pool || ptr < dyn_pool || ptr >= dyn_pool + dyn_pool_size) return;
++    int c = dyn_size_class(sz);
++    unsigned char *q = dyn_free_list[c];
++    for (int k = 0; q && k < 4096; k++) {
++        if (q < dyn_pool || q >= dyn_pool + dyn_pool_size) { plat_log("[dyn] free-list CORRUPT class=%d at %lx\n", c, (uint64_t)q); dyn_free_list[c] = 0; break; }
++        if (q == ptr) { plat_log("[dyn] DOUBLE FREE class=%d ptr=%lx sz=%lu\n", c, (uint64_t)ptr, sz); return; }
++        q = *(unsigned char **)q;
++    }
++    *(unsigned char **)ptr = dyn_free_list[c];
++    dyn_free_list[c] = ptr;
++}
++static unsigned char *dyn_pool_alloc(uint64_t sz)
++{
++    int c = dyn_size_class(sz);
++    uint64_t asz = 1ULL << c; /* whole class: a block must never be smaller than its class */
++    unsigned char *r = dyn_free_list[c];
++    if (r) {
++        if (r < dyn_pool || r >= dyn_pool + dyn_pool_size) { plat_log("[dyn] alloc CORRUPT class=%d at %lx\n", c, (uint64_t)r); dyn_free_list[c] = 0; }
++        else { dyn_free_list[c] = *(unsigned char **)r; return r; }
++    }
++    if (!dyn_pool || dyn_pool_used + asz > dyn_pool_size) return 0;
++    unsigned char *p = dyn_pool + dyn_pool_used;
++    dyn_pool_used += asz;
++    return p;
++}
+ static int dyn_ensure_cap(struct dynnode *d, uint64_t need)
+ 
+ {
+ 
+     if (need <= d->cap) return 0;
+ 
+-    uint64_t ncap = d->cap ? d->cap : 4096;
++    /* always a power of two: d->cap may be a plain length (cap=len when the
++       node was opened from a static ramfs file), and the free lists are
++       indexed by size class */
++    uint64_t ncap = 4096;
+ 
+     while (ncap < need) ncap *= 2;
+ 
+-    if (!dyn_pool || dyn_pool_used + ncap > dyn_pool_size) return -ERR_NOSPC;
++    unsigned char *nb = dyn_pool_alloc(ncap);
+ 
+-    unsigned char *nb = dyn_pool + dyn_pool_used;
++    if (!nb) {
++        plat_log("[dyn] POOL FULL path=%s need=%lu used=%lu size=%lu\n", d->path, ncap, dyn_pool_used, dyn_pool_size);
++        return -ERR_NOSPC;
++    }
+ 
+     if (d->data && d->len) xs_memcpy(nb, d->data, d->len);
+ 
+     /* if new len region beyond old len later used, callers zero ranges */
+ 
+-    d->data = nb; d->cap = (uint32_t)ncap; dyn_pool_used += ncap;
++    if (d->owned) dyn_pool_free(d->data, d->cap); /* old buffer, if we allocated it */
++
++    d->data = nb; d->cap = (uint32_t)ncap; d->owned = 1;
+ 
+     return 0;
+ 
+@@ -994,6 +1081,8 @@
+      * (sends TCP FIN if it owned the single connection). */
+     if (of->kind == FD_SOCK) { plat_net_sock_release((int)of->pipe_id); }
+ 
++    dyn_release(of->dyn); /* ff-stable: last openfile of a dyn inode */
++
+     xs_memset(of, 0, sizeof(*of));
+ 
+ }
+@@ -1086,6 +1175,8 @@
+ 
+     dyn_pool_used = 0;
+ 
++    core_boot_ns = plat_real_ns();
++
+     ff_register_nodes();
+ 
+     plat_log("[core] ramfs nodes=%u dyn=%d openfiles=%d\n", ramfs_nodes_count, MAX_DYN_NODES, MAX_OPENFILES);
+@@ -1595,9 +1686,14 @@
+     *(int64_t *)(b + 64) = (int64_t)((size + 511) / 512);
+ 
+     /* ff-clock: real timestamps (x86_64 struct stat: st_atime@72, st_mtime@88,
+-       st_ctime@104, each sec+nsec) instead of the 1970 epoch. */
++       st_ctime@104, each sec+nsec) instead of the 1970 epoch.
++       ff-stable: the value is pinned for the whole boot.  Returning "now" on
++       every stat made fontconfig's 30 s rescan (FcInitBringUptoDate) believe
++       the config had changed every time: gfxFcPlatformFontList::CheckFontUpdates
++       then rebuilt the whole font list (a fresh 1 MiB shared block each round)
++       in an endless loop. */
+     {
+-        uint64_t rns = plat_real_ns();
++        uint64_t rns = core_boot_ns;
+         int64_t rs = (int64_t)(rns / 1000000000ULL), rn = (int64_t)(rns % 1000000000ULL);
+         for (int off = 72; off <= 104; off += 16) { *(int64_t *)(b + off) = rs; *(int64_t *)(b + off + 8) = rn; }
+     }
+@@ -1726,7 +1822,7 @@
+ 
+         struct openfile *of = of_alloc(); if (!of) return -ERR_NFILE;
+ 
+-        of->kind = FD_REG; of->node = n; of->dyn = d; of->flags = flags;
++        of->kind = FD_REG; of->node = n; of->dyn = d; of->flags = flags; dyn_ref(d);
+ 
+         return fd_install(p, of, (flags & O_CLOEXEC) != 0);
+ 
+@@ -1746,7 +1842,7 @@
+ 
+     struct openfile *of = of_alloc(); if (!of) return -ERR_NFILE;
+ 
+-    of->node = n; of->dyn = d; of->flags = flags;
++    of->node = n; of->dyn = d; of->flags = flags; dyn_ref(d);
+ 
+     if (t == NODE_DIR) of->kind = FD_DIR;
+ 
+@@ -3814,7 +3910,7 @@
+ 
+         }
+ 
+-        for (int i = 0; i < MAX_DYN_NODES && nent < 600; i++) if (dyn_nodes[i].used) {
++        for (int i = 0; i < MAX_DYN_NODES && nent < 600; i++) if (dyn_nodes[i].used && !dyn_nodes[i].unlinked) {
+ 
+             char par[160]; parent_path(dyn_nodes[i].path, par, sizeof(par));
+ 
+@@ -3942,7 +4038,7 @@
+ 
+         struct dynnode *dd = 0;
+ 
+-        for (int i = 0; i < MAX_DYN_NODES; i++) if (dyn_nodes[i].used && !xs_strcmp(dyn_nodes[i].path, onorm)) dd = &dyn_nodes[i];
++        for (int i = 0; i < MAX_DYN_NODES; i++) if (dyn_nodes[i].used && !dyn_nodes[i].unlinked && !xs_strcmp(dyn_nodes[i].path, onorm)) dd = &dyn_nodes[i];
+ 
+         if (!dd) {
+ 
+@@ -3956,7 +4052,7 @@
+ 
+         /* destination dyn existing: drop it */
+ 
+-        for (int i = 0; i < MAX_DYN_NODES; i++) if (dyn_nodes[i].used && !xs_strcmp(dyn_nodes[i].path, nnorm)) dyn_nodes[i].used = 0;
++        for (int i = 0; i < MAX_DYN_NODES; i++) if (dyn_nodes[i].used && !dyn_nodes[i].unlinked && !xs_strcmp(dyn_nodes[i].path, nnorm)) dyn_unlink_node(&dyn_nodes[i]);
+ 
+         xs_strncpy(dd->path, nnorm, sizeof(dd->path) - 1);
+ 
+@@ -3992,7 +4088,7 @@
+ 
+         char norm[160]; normalize_abs(p->cwd, path, norm, sizeof(norm));
+ 
+-        for (int i = 0; i < MAX_DYN_NODES; i++) if (dyn_nodes[i].used && !xs_strcmp(dyn_nodes[i].path, norm)) {
++        for (int i = 0; i < MAX_DYN_NODES; i++) if (dyn_nodes[i].used && !dyn_nodes[i].unlinked && !xs_strcmp(dyn_nodes[i].path, norm)) {
+ 
+             if (dyn_nodes[i].type != NODE_DIR) return -ERR_NOTDIR;
+ 
+@@ -4000,9 +4096,9 @@
+ 
+             for (unsigned j = 0; j < ramfs_nodes_count; j++) { char par[160]; parent_path(ramfs_nodes[j].path, par, sizeof(par)); if (!xs_strcmp(par, norm) && ramfs_nodes[j].path[0]) return -ERR_NOTEMPTY; }
+ 
+-            for (int j = 0; j < MAX_DYN_NODES; j++) if (dyn_nodes[j].used && j != i) { char par[160]; parent_path(dyn_nodes[j].path, par, sizeof(par)); if (!xs_strcmp(par, norm)) return -ERR_NOTEMPTY; }
++            for (int j = 0; j < MAX_DYN_NODES; j++) if (dyn_nodes[j].used && !dyn_nodes[j].unlinked && j != i) { char par[160]; parent_path(dyn_nodes[j].path, par, sizeof(par)); if (!xs_strcmp(par, norm)) return -ERR_NOTEMPTY; }
+ 
+-            dyn_nodes[i].used = 0; return 0;
++            dyn_unlink_node(&dyn_nodes[i]); return 0;
+ 
+         }
+ 
+@@ -4058,11 +4154,19 @@
+ 
+         if (idx < 0) return -ERR_NFILE;
+ 
+-        dyn_nodes[idx].data = (unsigned char *)node_data_of(n, d);
++        /* ff-stable: copy the content instead of sharing the source node's
++           buffer.  A shared pointer aliased another dynnode's arena block,
++           so releasing either node corrupted the free lists (or left a
++           dangling pointer). */
++        uint32_t nl = (uint32_t)node_len_of(n, d);
++
++        const unsigned char *src = node_data_of(n, d);
+ 
+-        dyn_nodes[idx].len = (uint32_t)node_len_of(n, d);
++        dyn_nodes[idx].len = nl;
+ 
+-        dyn_nodes[idx].cap = dyn_nodes[idx].len;
++        if (dyn_ensure_cap(&dyn_nodes[idx], nl)) { dyn_unlink_node(&dyn_nodes[idx]); return -ERR_NOSPC; }
++
++        if (nl && src) xs_memcpy(dyn_nodes[idx].data, src, nl);
+ 
+         return 0;
+ 
+@@ -4078,13 +4182,11 @@
+ 
+         char norm[160]; normalize_abs(p->cwd, path, norm, sizeof(norm));
+ 
+-        for (int i = 0; i < MAX_DYN_NODES; i++) if (dyn_nodes[i].used && !xs_strcmp(dyn_nodes[i].path, norm)) {
++        for (int i = 0; i < MAX_DYN_NODES; i++) if (dyn_nodes[i].used && !dyn_nodes[i].unlinked && !xs_strcmp(dyn_nodes[i].path, norm)) {
+ 
+             if (dyn_nodes[i].type == NODE_DIR) return -ERR_ISDIR;
+ 
+-            vm_shm_forget_dyn(i, dyn_nodes[i].ino);
+-
+-            dyn_nodes[i].used = 0; return 0;
++            dyn_unlink_node(&dyn_nodes[i]); return 0;
+ 
+         }
+ 
+@@ -5171,7 +5273,7 @@
+ 
+         struct openfile *of = of_alloc(); if (!of) return -ERR_NFILE;
+ 
+-        of->kind = FD_REG; of->dyn = &dyn_nodes[idx]; of->flags = 2 /*O_RDWR*/;
++        of->kind = FD_REG; of->dyn = &dyn_nodes[idx]; of->flags = 2 /*O_RDWR*/; dyn_ref(of->dyn);
+ 
+         return fd_install(p, of, (a2 & 1) != 0);
+ 
+--- a/src/syscall_core.h	2026-12-14 19:55:00.522441274 -0300
++++ b/src/syscall_core.h	2026-12-14 19:55:00.523919580 -0300
+@@ -68,6 +68,9 @@
+     uint32_t maj, minor, mode;
+     uint64_t ino;
+     int used;
++    int open_refs;             /* ff-stable: openfile objects referring to this node */
++    int unlinked;              /* ff-stable: dead name, freed when open_refs hits 0 */
++    int owned;                 /* ff-stable: data was allocated from the dyn arena */
+ };
+ 
+ #define MAX_OPENFILES 256

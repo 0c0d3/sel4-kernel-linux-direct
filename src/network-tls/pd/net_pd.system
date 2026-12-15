@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  F5 net_pd - Microkit system (x86_64/pc99).
+  One PD: userspace virtio-net legacy polling driver + tcpip_min stack.
+    ioport 0: 0xCF8 size 8   PCI config mechanism #1
+    ioport 1: 0x3F8 size 8   COM1 serial log
+    ioport 2: 0xC000 size 0x100  virtio-net BAR0 I/O (QEMU assigns 0xC000
+               to the only virtio-net-pci in our QEMU command line; verified
+               by PCI probe run, see RESULT.md iter-5. The PD re-reads BAR0
+               from config space and refuses to drive the device if it
+               moved, rather than touching wrong ports.)
+    memory_region dma: 512 KiB RAM for virtqueues + frame buffers.
+               phys_addr is REQUIRED on x86_64 for setvar region_paddr
+               (tool error iter-6). 0x20000000 = free RAM inside the QEMU
+               1G machine (kernel+boot modules live below ~0x1000000);
+               region_paddr then injects exactly that guest-physical
+               base for QUEUE_PFN/descriptors.
+  No IRQ channels: polling driver by design.
+  stack_size=1MiB: default is 8KiB (manual), but init/tcpip_http_get
+  reserve >16KiB frames (8KiB body + 3x1518B frame buffers + 8KiB http
+  buffer) - iter-6c faulted in init's stack probe at 8KiB.
+-->
+<system>
+    <memory_region name="dma" size="0x80000" page_size="0x1000" phys_addr="0x20000000" />
+
+    <protection_domain name="net_pd" priority="100" stack_size="0x100000">
+        <program_image path="net_pd.elf" />
+        <ioport id="0" addr="0xcf8" size="8" setvar_id="pci_ioport_id" setvar_addr="pci_ioport_addr" />
+        <ioport id="1" addr="0x3f8" size="8" setvar_id="serial_ioport_id" setvar_addr="serial_ioport_addr" />
+        <ioport id="2" addr="0xc000" size="0x100" setvar_id="bar_ioport_id" setvar_addr="bar_ioport_addr" />
+        <map mr="dma" vaddr="0x2000000" perms="rw" cached="true" setvar_vaddr="dma_vaddr" />
+        <setvar symbol="dma_paddr" region_paddr="dma" />
+    </protection_domain>
+</system>

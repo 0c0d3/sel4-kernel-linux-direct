@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Evidencia visual seL4</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#f5f7fa;color:#1f2933;margin:24px}
+  h1{font-size:22px} h2{font-size:17px;margin:26px 0 6px;color:#0a2540}
+  .cap{color:#52606d;font-size:13px;margin:0 0 10px}
+  img{max-width:900px;width:100%;border:1px solid #cbd2d9;border-radius:6px;background:#fff}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+  .warn{background:#fff3cd;border:1px solid #ffe08a;padding:10px 12px;border-radius:6px;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Evidencia visual seL4 (kernel prístino)</h1>
+
+<div class="warn">
+  Honestidad: nada de esto es Firefox abriendo linuxfoundation.org. El GIF de Firefox es el
+  intento real y su primer bloqueo. La ventana y el escritorio son apps propias sobre el
+  framebuffer virtio-gpu de seL4.
+</div>
+
+<h2>1. Intento real de Firefox (GIF actual)</h2>
+<p class="cap">Firefox sobre seL4 — intento real, primer bloqueo documentado (no es una captura de otro sistema).</p>
+<img src="final-vm3/firefox/firefox-attempt.gif" alt="Intento Firefox sobre seL4">
+
+<h2>2. Ventana gráfica sobre seL4 (virtio-gpu en userspace)</h2>
+<p class="cap">App gráfica propia como payload del dispatcher sobre seL4 prístino, driver virtio-gpu PCI en userspace, 1024×768. No es un navegador.</p>
+<img src="final-vm3/graphics-label/gfx-sel4-demo-fixed.gif" alt="Ventana sobre seL4 con virtio-gpu">
+
+<h2>3. Escritorio Wayland mínimo (compositor sobre seL4)</h2>
+<p class="cap">Compositor Wayland mínimo + cliente wl_demo presentando por /dev/fb0 sobre el framebuffer real. Frames reales del guest, no renders del host.</p>
+<div class="grid">
+  <figure><img src="final-vm4/wayland/cycle05-final2/frame-1-initial-gpu0.png" alt="frame inicial"><figcaption class="cap">frame inicial</figcaption></figure>
+  <figure><img src="final-vm4/wayland/cycle05-final2/frame-2-afterkeys-gpu0.png" alt="tras teclas"><figcaption class="cap">tras sendkey (cambia el 99,27 % de la ventana)</figcaption></figure>
+  <figure><img src="final-vm4/wayland/cycle05-final2/frame-3-later-gpu0.png" alt="luego"><figcaption class="cap">frame posterior</figcaption></figure>
+</div>
+
+<h2>4. Fusión W1+W2+W3 (una imagen, un boot)</h2>
+<p class="cap">Shell, hello estático, hello_dyn (42), DNS/HTTP, ventana y vuelta a la shell en el mismo boot.</p>
+<img src="final-vm3/fusion/frame-1.png" alt="Fusión">
+</body>
+</html>

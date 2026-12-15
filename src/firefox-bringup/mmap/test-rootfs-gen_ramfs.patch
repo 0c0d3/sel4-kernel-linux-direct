@@ -1,0 +1,27 @@
+--- a/src/gen_ramfs.py	2026-12-12 14:00:35.342482321 -0300
++++ b/src/gen_ramfs.py	2026-12-12 14:00:35.344806264 -0300
+@@ -92,12 +92,24 @@
+     ("lib/x86_64-linux-gnu/libc.so.6", "lib/x86_64-linux-gnu/libc.so.6", 0o755),
+     ("lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", 0o755),
+     ("lib64/ld-linux-x86-64.so.2", "lib64/ld-linux-x86-64.so.2", 0o755),
++    # FIREFOX-PROBE Attempt A (sandbox copy only): firefox-bin direct
++    # ldd closure only (libdl/libstdc++/libm/libgcc_s/libpthread + libc/ld)
++    # plus its tiny dependentlibs.list manifest. No libxul/moz/gtk libs.
++    ("usr/lib/firefox/firefox-bin", "usr/lib/firefox/firefox-bin", 0o755),
++    ("usr/lib/firefox/firefox", "usr/lib/firefox/firefox", 0o755),
++    ("usr/lib/firefox/dependentlibs.list", "usr/lib/firefox/dependentlibs.list", 0o644),
++    ("lib/x86_64-linux-gnu/libdl.so.2", "lib/x86_64-linux-gnu/libdl.so.2", 0o755),
++    ("lib/x86_64-linux-gnu/libstdc++.so.6", "lib/x86_64-linux-gnu/libstdc++.so.6", 0o755),
++    ("lib/x86_64-linux-gnu/libm.so.6", "lib/x86_64-linux-gnu/libm.so.6", 0o755),
++    ("lib/x86_64-linux-gnu/libgcc_s.so.1", "lib/x86_64-linux-gnu/libgcc_s.so.1", 0o755),
++    ("lib/x86_64-linux-gnu/libpthread.so.0", "lib/x86_64-linux-gnu/libpthread.so.0", 0o755),
+ ]
+ SYNTH = {
+     "etc/passwd": b"root:x:0:0:root:/root:/bin/sh\n",
+     "etc/group": b"root:x:0:\n",
+ }
+ DIRS = ["", "bin", "sbin", "usr", "usr/bin", "usr/lib", "usr/lib/x86_64-linux-gnu",
++        "usr/lib/firefox",
+         "lib", "lib/x86_64-linux-gnu", "lib64",
+         "etc", "proc", "sys", "dev", "tmp", "root", "mnt"]
+ # symlink farm: every symlink under rootfs/bin (target busybox) + sh

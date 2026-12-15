@@ -1,0 +1,14 @@
+# ff-lastmile boot ledger (sandbox /tmp/opencode/sel4-direct7/ff-lastmile)
+# boot  root-task.elf sha256                                              notes
+1  733bcc66cf65443c8ea0680a43612a3e00e0a00efa6c9c4f9ea6241447b9a5bd  instrumentacion (hist+stall+dumps)
+2  f425a504488a917dbf67d9bb0f9628bcf39e7078f6eb86b513cda942fef73eab  + traza [M]
+3  bfd84c898ad04261b6c06e6c17080b1af2d8531644fbe6ae0d7071a845468f8d  + watchdog, poll sign-extend, 30 yields, futex por proceso (cortado 18 min)
+4  ee2ca558904c51b74182d045d875775f5b6530c44f66ff86b7b42eb7797423fc  + FUTEX_WAIT temporizado -> ETIMEDOUT, requeue despierta
+5  ee2ca558904c51b74182d045d875775f5b6530c44f66ff86b7b42eb7797423fc  mismo ELF, prefs captive-portal/connectivity off -> MOZ_CRASH(nsThreadPool)
+6  4af58f647aea67a24b314d3b62154dee8a394ad41cc1e3f07f02cea1979a45b6  + reap zombies -> crash pthread_create (ep slot no liberado)
+7  9a024b5e32bbf5c74023ca4401758d51f28ecd2061dd5e536154379601bcfdf2  reap libera ep del CNode hijo + reutiliza ep_slot (55 min, sin crash, sin URL)
+8  9a024b5e32bbf5c74023ca4401758d51f28ecd2061dd5e536154379601bcfdf2  MOZ_LOG; desperdiciado (patron PNG_END en el eco del comando)
+9  9a024b5e32bbf5c74023ca4401758d51f28ecd2061dd5e536154379601bcfdf2  MOZ_LOG completo: ultima actividad = canales addons/settings; nunca el canal de la URL
+10 5efd09790b436f60bf856c2198a6ea9bcc49d9074d618fa4270afe40a8408164  + poll bloqueante (park_kind 3); cortado a los 18 min (referencia host: safe-mode+e10s-off cuelga)
+11 5efd09790b436f60bf856c2198a6ea9bcc49d9074d618fa4270afe40a8408164  sin --safe-mode: poll park/wake OK, 55 min, la URL sigue sin pedirse
+12 5efd09790b436f60bf856c2198a6ea9bcc49d9074d618fa4270afe40a8408164  final: regresion (hello_dyn/fsmap/--version) + screenshot about:blank + URL local

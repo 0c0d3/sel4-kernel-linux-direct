@@ -1,0 +1,699 @@
+== fingerprints TAREA C2 2026-12-12T08:39:45-03:00 ==
+host: Linux e 7.3.8-hardened #2 SMP PREEMPT_DYNAMIC Wed Dec  9 06:34:03 -03 2026 x86_64 x86_64 x86_64 GNU/Linux
+qemu: QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
+gcc: gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+checker: /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/verify-iso2/check-config.sh
+593479553524c345aaaff9305b0cbfde79db791e80fc71eb7b477029b01741e6  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/verify-iso2/check-config.sh
+5b2d26de2294d73562659c7174ca38988ae8625d72ea01bcf67b84aa701cd926  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/verify-iso2/boot-vm.sh
+631fd8c7a9a9d4eadee1476a7a3c5423abbe4d6e409630b7ee04f8c68c7318b0  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/verify-iso2/fingerprint.sh
+checker-origin: evidence/verify-iso/check-config.sh (copia identica, ver sha256 a continuacion)
+593479553524c345aaaff9305b0cbfde79db791e80fc71eb7b477029b01741e6  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/evidence/verify-iso/check-config.sh
+
+== (a) BUILD PRISTINO / sin probe in-kernel habilitado ==
+--- first-build-pristine-prebuilt ---
+gen_config: /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/kernel-gen_config.h
+371fb6b0bb95271bd007c2f514ea28215ee3275362f103f1bde9ef5876dc09c6  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/kernel-gen_config.h
+#define CONFIG_ARCH_X86_64  1
+#define CONFIG_PLAT_PC99  1
+/* disabled: CONFIG_KERNEL_MCS */
+/* disabled: CONFIG_ENABLE_BENCHMARKS */
+/* disabled: CONFIG_VTX */
+/* disabled: CONFIG_IOMMU */
+#define CONFIG_FASTPATH  1
+/* disabled: CONFIG_ENABLE_SMP_SUPPORT */
+/* disabled: CONFIG_VERIFICATION_BUILD */
+/* disabled: CONFIG_BINARY_VERIFICATION_BUILD */
+#define CONFIG_DEBUG_BUILD  1
+#define CONFIG_PRINTING  1
+#define CONFIG_COLOUR_PRINTING  1
+#define CONFIG_KERNEL_OPT_LEVEL  -O2
+/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/kernel-gen_config.h: C source, ASCII text
+settings: /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/build-settings.txt
+b98120cb49217a534a00be83766acc3cb893d81adc4aeabc80b94da65d0ef48c  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/build-settings.txt
+CMAKE_BUILD_TYPE:STRING=Debug
+KernelArch:STRING=x86
+KernelBenchmarks:STRING=none
+KernelColourPrinting:BOOL=ON
+KernelDebugBuild:BOOL=ON
+KernelFastpath:BOOL=ON
+KernelIOMMU:BOOL=OFF
+KernelIsMCS:BOOL=OFF
+KernelPlatform:STRING=pc99
+KernelPrinting:BOOL=ON
+-rwxrwxr-x 1 e e 1166352 dic  8 11:12 /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99: ELF 32-bit LSB executable, Intel 80386, version 1 (SYSV), statically linked, with debug_info, not stripped
+-rwxrwxr-x 1 e e 4602840 dic  8 11:12 /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/sel4test-driver-image-x86_64-pc99
+eaf74d7df337cd31429abf33fe00dd9105f2a6c3d37c798c397cffec80e139df  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/sel4test-driver-image-x86_64-pc99
+/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/sel4test-driver-image-x86_64-pc99: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, BuildID[sha1]=97875f955e84d524d796c5bffaaae34c6883d0e8, with debug_info, not stripped
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: CMAKE_BUILD_TYPE=Debug
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+check-config exit=1
+
+--- A1-build-off-CONFIG_VIRTIO_CONSOLE_PROBE=OFF ---
+gen_config: /tmp/opencode/sel4-direct/kernel/work-src/build-off/gen_config/kernel/gen_config.h
+bd3a5f371a59c0f36f65e00b832fe4beadc8ef6fbce9544760900884a2ec8976  /tmp/opencode/sel4-direct/kernel/work-src/build-off/gen_config/kernel/gen_config.h
+#define CONFIG_ARCH_X86_64  1
+#define CONFIG_PLAT_PC99  1
+/* disabled: CONFIG_KERNEL_MCS */
+/* disabled: CONFIG_ENABLE_BENCHMARKS */
+/* disabled: CONFIG_VTX */
+#define CONFIG_IOMMU  1
+/* disabled: CONFIG_VIRTIO_CONSOLE_PROBE */
+#define CONFIG_FASTPATH  1
+/* disabled: CONFIG_ENABLE_SMP_SUPPORT */
+/* disabled: CONFIG_VERIFICATION_BUILD */
+/* disabled: CONFIG_BINARY_VERIFICATION_BUILD */
+#define CONFIG_DEBUG_BUILD  1
+#define CONFIG_PRINTING  1
+#define CONFIG_COLOUR_PRINTING  1
+#define CONFIG_KERNEL_OPT_LEVEL  -O2
+/tmp/opencode/sel4-direct/kernel/work-src/build-off/gen_config/kernel/gen_config.h: C source, ASCII text
+settings: /tmp/opencode/sel4-direct/kernel/work-src/build-off/CMakeCache.txt
+828e7d17fa68cb2260419005eede5ff5b7b3af6665a5273c370979f913effdbb  /tmp/opencode/sel4-direct/kernel/work-src/build-off/CMakeCache.txt
+CMAKE_BUILD_TYPE:STRING=
+KernelArch:STRING=x86
+KernelBenchmarks:STRING=none
+KernelColourPrinting:BOOL=ON
+KernelDebugBuild:BOOL=ON
+KernelFastpath:BOOL=ON
+KernelIOMMU:BOOL=ON
+KernelIsMCS:BOOL=OFF
+KernelPlatform:STRING=pc99
+KernelPrinting:BOOL=ON
+KernelVerificationBuild:BOOL=OFF
+KernelVirtioConsoleProbe:BOOL=OFF
+KernelArch-STRINGS:INTERNAL=x86
+KernelArchArmV7a:INTERNAL=OFF
+KernelArchArmV7ve:INTERNAL=OFF
+KernelArchArmV8a:INTERNAL=OFF
+KernelArchX86:INTERNAL=ON
+KernelArch_all_strings:INTERNAL=arm;riscv;x86
+KernelBenchmarks-STRINGS:INTERNAL=none;generic;track_kernel_entries;tracepoints;track_utilisation
+KernelBenchmarksGeneric:INTERNAL=OFF
+KernelBenchmarksNone:INTERNAL=ON
+KernelBenchmarksTracepoints:INTERNAL=OFF
+KernelBenchmarksTrackKernelEntries:INTERNAL=OFF
+KernelBenchmarksTrackUtilisation:INTERNAL=OFF
+KernelBenchmarks_all_strings:INTERNAL=none;generic;track_kernel_entries;tracepoints;track_utilisation
+KernelPlatform-STRINGS:INTERNAL=pc99
+KernelPlatform_all_strings:INTERNAL=allwinnerA20;am335x;ariane;bcm2711;bcm2712;bcm2837;cheshire;hifive-p550;exynos5;fvp;hifive;imx6;imx7;imx8mq-evk;imx8mm-evk;imx8mp-evk;imx93;maaxboard;odroidc2;odroidc4;omap3;pc99;polarfire;qemu-arm-virt;qemu-riscv-virt;quartz64;rk3568;rocketchip;rockpro64;bananapi-f3;spike;star64;stm32mp2;tk1;tqma8xqp1gb;tx1;tx2;zynq7000;zynqmp
+-rwxrwxr-x 1 e e 1262296 dic 12 08:11 /tmp/opencode/sel4-direct/kernel/work-src/build-off/kernel.elf
+3400624911cccbc84237071f4c37166ebeb1e4abcc0147fda940f04f0e716edc  /tmp/opencode/sel4-direct/kernel/work-src/build-off/kernel.elf
+/tmp/opencode/sel4-direct/kernel/work-src/build-off/kernel.elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, with debug_info, not stripped
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_IOMMU enabled (device address translation is an unverified feature)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: KernelIOMMU=ON
+DISQUALIFIER	build-settings: KernelVerificationBuild=OFF
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+check-config exit=1
+
+--- A1-build-baseline ---
+gen_config: /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h
+0d021f77c607d10abfbac0381310db34cd2a51067d11737bef7e3107e0eb7382  /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h
+#define CONFIG_ARCH_X86_64  1
+#define CONFIG_PLAT_PC99  1
+/* disabled: CONFIG_KERNEL_MCS */
+/* disabled: CONFIG_ENABLE_BENCHMARKS */
+/* disabled: CONFIG_VTX */
+#define CONFIG_IOMMU  1
+#define CONFIG_FASTPATH  1
+/* disabled: CONFIG_ENABLE_SMP_SUPPORT */
+/* disabled: CONFIG_VERIFICATION_BUILD */
+/* disabled: CONFIG_BINARY_VERIFICATION_BUILD */
+#define CONFIG_DEBUG_BUILD  1
+#define CONFIG_PRINTING  1
+#define CONFIG_COLOUR_PRINTING  1
+#define CONFIG_KERNEL_OPT_LEVEL  -O2
+/tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h: C source, ASCII text
+settings: /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/CMakeCache.txt
+552524b07be3192f39af6780a3ad1cc53e8b9e21d0b057e198a825703fecf474  /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/CMakeCache.txt
+CMAKE_BUILD_TYPE:STRING=
+KernelArch:STRING=x86
+KernelBenchmarks:STRING=none
+KernelColourPrinting:BOOL=ON
+KernelDebugBuild:BOOL=ON
+KernelFastpath:BOOL=ON
+KernelIOMMU:BOOL=ON
+KernelIsMCS:BOOL=OFF
+KernelPlatform:STRING=pc99
+KernelPrinting:BOOL=ON
+KernelVerificationBuild:BOOL=OFF
+KernelArch-STRINGS:INTERNAL=x86
+KernelArchArmV7a:INTERNAL=OFF
+KernelArchArmV7ve:INTERNAL=OFF
+KernelArchArmV8a:INTERNAL=OFF
+KernelArchX86:INTERNAL=ON
+KernelArch_all_strings:INTERNAL=arm;riscv;x86
+KernelBenchmarks-STRINGS:INTERNAL=none;generic;track_kernel_entries;tracepoints;track_utilisation
+KernelBenchmarksGeneric:INTERNAL=OFF
+KernelBenchmarksNone:INTERNAL=ON
+KernelBenchmarksTracepoints:INTERNAL=OFF
+KernelBenchmarksTrackKernelEntries:INTERNAL=OFF
+KernelBenchmarksTrackUtilisation:INTERNAL=OFF
+KernelBenchmarks_all_strings:INTERNAL=none;generic;track_kernel_entries;tracepoints;track_utilisation
+KernelPlatform-STRINGS:INTERNAL=pc99
+KernelPlatform_all_strings:INTERNAL=allwinnerA20;am335x;ariane;bcm2711;bcm2712;bcm2837;cheshire;hifive-p550;exynos5;fvp;hifive;imx6;imx7;imx8mq-evk;imx8mm-evk;imx8mp-evk;imx93;maaxboard;odroidc2;odroidc4;omap3;pc99;polarfire;qemu-arm-virt;qemu-riscv-virt;quartz64;rk3568;rocketchip;rockpro64;bananapi-f3;spike;star64;stm32mp2;tk1;tqma8xqp1gb;tx1;tx2;zynq7000;zynqmp
+-rwxrwxr-x 1 e e 1262344 dic 12 08:10 /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/kernel.elf
+20abe6ec845885ac0f78bb892ece8576933e186b1e0d0f71144c33e65a88f9d1  /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/kernel.elf
+/tmp/opencode/sel4-direct/kernel/work-src/build-baseline/kernel.elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, with debug_info, not stripped
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_IOMMU enabled (device address translation is an unverified feature)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: KernelIOMMU=ON
+DISQUALIFIER	build-settings: KernelVerificationBuild=OFF
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+check-config exit=1
+
+first-build MANIFEST (commit declarados):
+Project: seL4 Linux Integration - first build
+Built: 2026-12-08
+Platform: x86_64 (pc99), QEMU simulation
+Sources:
+  seL4test manifest: 0bcff49 (github.com/seL4/sel4test-manifest)
+  seL4 kernel:       3d13332
+Toolchain: gcc 13.3.0, cmake 4.5.1, ninja 1.13.2
+Test result: 144 passed, 59 disabled (verified on two cold boots)
+Artifacts:
+  kernel-x86_64-pc99                          1166352 bytes  sha256 cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a
+  sel4test-driver-image-x86_64-pc99           4602840 bytes  sha256 eaf74d7df337cd31429abf33fe00dd9105f2a6c3d37c798c397cffec80e139df
+Run:
+  qemu-system-x86_64 -cpu Nehalem,-vme,+pdpe1gb,-xsave,-xsaveopt,-xsavec,-fsgsbase,-invpcid,+syscall,+lm,enforce \
+    -smp 1 -nographic -serial mon:stdio -m size=3G \
+    -kernel kernel-x86_64-pc99 -initrd sel4test-driver-image-x86_64-pc99
+
+== (b) BUILD CON PARCHE IN-KERNEL A1 (build-virtio, si existe) ==
+gen_config: /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/gen_config/kernel/gen_config.h
+3a841757f3bab685d3a6b3838f065279566d5043f41dc96992de8a523654817f  /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/gen_config/kernel/gen_config.h
+#define CONFIG_IOMMU  1
+#define CONFIG_VIRTIO_CONSOLE_PROBE  1
+#define CONFIG_FASTPATH  1
+/* disabled: CONFIG_EXCEPTION_FASTPATH */
+/* disabled: CONFIG_SIGNAL_FASTPATH */
+/* disabled: CONFIG_VERIFICATION_BUILD */
+/* disabled: CONFIG_BINARY_VERIFICATION_BUILD */
+#define CONFIG_DEBUG_BUILD  1
+#define CONFIG_PRINTING  1
+#define CONFIG_COLOUR_PRINTING  1
+settings: /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/CMakeCache.txt
+4a790d53eb0e934e70e8e3aa8628e490db8cc64082e88340733235f82d4ae95a  /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/CMakeCache.txt
+CMAKE_BUILD_TYPE:STRING=
+KernelDebugBuild:BOOL=ON
+KernelFastpath:BOOL=ON
+KernelIOMMU:BOOL=ON
+KernelPrinting:BOOL=ON
+KernelVerificationBuild:BOOL=OFF
+KernelVirtioConsoleProbe:BOOL=ON
+-rwxrwxr-x 1 e e 1267680 dic 12 08:11 /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/kernel.elf
+b79d9d023b862a67b560725170321729fb10814a6838211035d100c0b433c402  /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/kernel.elf
+/tmp/opencode/sel4-direct/kernel/work-src/build-virtio/kernel.elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, with debug_info, not stripped
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_IOMMU enabled (device address translation is an unverified feature)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: KernelIOMMU=ON
+DISQUALIFIER	build-settings: KernelVerificationBuild=OFF
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+check-config exit=1
+-rw-rw-r-- 1 e e 7990 dic 12 08:11 /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/patches/kernel-driver/0001-virtio-console-pci-probe-pc99.patch
+0faa415b0850a3ef23750652059d03d8bdd26c25815b72b536503cc6ef57d5b5  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/patches/kernel-driver/0001-virtio-console-pci-probe-pc99.patch
+ include/drivers/virtio-console.h   |  14 +++++
+ src/arch/x86/config.cmake          |   5 ++
+ src/drivers/virtio/config.cmake    |  29 +++++++++++
+ src/drivers/virtio/console_probe.c | 103 +++++++++++++++++++++++++++++++++++++
+ src/plat/pc99/machine/hardware.c   |   5 ++
+ 5 files changed, 156 insertions(+)
+
+== commits / arboles kernel ==
+--- /tmp/opencode/sel4-direct/kernel/work-src ---
+6afa59fbcddffdb7029ab5559c10a0cad5caaa74
+6afa59f x86: fix TSC frequency on boxes with a broken PIT
+--- /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration ---
+31dcb2c043faeaf50d9120e787f09c2b407ea882
+31dcb2c test(second-build): verify new personality tests in QEMU, move failing ones to tests-pending
+--- /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct ---
+sin HEAD resoluble: En la rama master
+
+No hay commits todavía
+
+== DIFFS gen_config ==
+--- build-off -> build-virtio (unico cambio esperado: VIRTIO_CONSOLE_PROBE OFF->1) ---
+--- /tmp/opencode/sel4-direct/kernel/work-src/build-off/gen_config/kernel/gen_config.h	2026-12-12 08:11:26.684742425 -0300
++++ /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/gen_config/kernel/gen_config.h	2026-12-12 08:11:13.501874757 -0300
+@@ -99,7 +99,7 @@
+ /* disabled: CONFIG_VTX */
+ /* disabled: CONFIG_X86_64_VTX_64BIT_GUESTS */
+ #define CONFIG_IOMMU  1
+-/* disabled: CONFIG_VIRTIO_CONSOLE_PROBE */
++#define CONFIG_VIRTIO_CONSOLE_PROBE  1
+ #define CONFIG_MAX_RMRR_ENTRIES  32
+ #define CONFIG_MAX_VPIDS  0
+ #define CONFIG_HUGE_PAGE  1
+--- build-baseline -> build-virtio ---
+--- /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h	2026-12-12 08:10:06.673067920 -0300
++++ /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/gen_config/kernel/gen_config.h	2026-12-12 08:11:13.501874757 -0300
+@@ -99,6 +99,7 @@
+ /* disabled: CONFIG_VTX */
+ /* disabled: CONFIG_X86_64_VTX_64BIT_GUESTS */
+ #define CONFIG_IOMMU  1
++#define CONFIG_VIRTIO_CONSOLE_PROBE  1
+ #define CONFIG_MAX_RMRR_ENTRIES  32
+ #define CONFIG_MAX_VPIDS  0
+ #define CONFIG_HUGE_PAGE  1
+--- first-build(pristine prebuilt) -> build-off(A1) [resumen, commits distintos] ---
+--- "/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/kernel-gen_config.h"	2026-12-08 12:01:02.934183955 -0300
++++ /tmp/opencode/sel4-direct/kernel/work-src/build-off/gen_config/kernel/gen_config.h	2026-12-12 08:11:26.684742425 -0300
+@@ -98,27 +98,29 @@
+ #define CONFIG_CACHE_LN_SZ  64
+ /* disabled: CONFIG_VTX */
+ /* disabled: CONFIG_X86_64_VTX_64BIT_GUESTS */
+-/* disabled: CONFIG_IOMMU */
+-#define CONFIG_MAX_RMRR_ENTRIES  1
++#define CONFIG_IOMMU  1
++/* disabled: CONFIG_VIRTIO_CONSOLE_PROBE */
++#define CONFIG_MAX_RMRR_ENTRIES  32
+ #define CONFIG_MAX_VPIDS  0
+ #define CONFIG_HUGE_PAGE  1
+-/* disabled: CONFIG_SUPPORT_PCID */
++#define CONFIG_SUPPORT_PCID  1
+ #define CONFIG_SYSCALL  1
+ /* disabled: CONFIG_SYSENTER */
+ #define CONFIG_KERNEL_X86_SYSCALL  syscall
+-/* disabled: CONFIG_XSAVE */
+-#define CONFIG_FXSAVE  1
+-#define CONFIG_KERNEL_X86_FPU  FXSAVE
+-/* disabled: CONFIG_XSAVE_XSAVE */
++#define CONFIG_XSAVE  1
++/* disabled: CONFIG_FXSAVE */
++#define CONFIG_KERNEL_X86_FPU  XSAVE
++#define CONFIG_XSAVE_XSAVE  1
+ /* disabled: CONFIG_XSAVE_XSAVES */
+ /* disabled: CONFIG_XSAVE_XSAVEOPT */
+ /* disabled: CONFIG_XSAVE_XSAVEC */
+-#define CONFIG_XSAVE_FEATURE_SET  0
+-#define CONFIG_XSAVE_SIZE  512
+-/* disabled: CONFIG_FSGSBASE_INST */
++#define CONFIG_KERNEL_XSAVE  XSAVE
++#define CONFIG_XSAVE_FEATURE_SET  3
++#define CONFIG_XSAVE_SIZE  576
++#define CONFIG_FSGSBASE_INST  1
+ /* disabled: CONFIG_FSGSBASE_GDT */
+-#define CONFIG_FSGSBASE_MSR  1
+-#define CONFIG_KERNEL_FSGS_BASE  msr
++/* disabled: CONFIG_FSGSBASE_MSR */
++#define CONFIG_KERNEL_FSGS_BASE  inst
+ #define CONFIG_MULTIBOOT_GRAPHICS_MODE_NONE  1
+ /* disabled: CONFIG_MULTIBOOT_GRAPHICS_MODE_TEXT */
+ /* disabled: CONFIG_MULTIBOOT_GRAPHICS_MODE_LINEAR */
+@@ -137,7 +139,7 @@
+ /* disabled: CONFIG_KERNEL_X86_RSB_ON_CONTEXT_SWITCH */
+ #define CONFIG_HAVE_FPU  1
+ #define CONFIG_PADDR_USER_DEVICE_TOP  140737488355328
+-#define CONFIG_ROOT_CNODE_SIZE_BITS  13
++#define CONFIG_ROOT_CNODE_SIZE_BITS  12
+ #define CONFIG_TIMER_TICK_MS  2
+ #define CONFIG_TIME_SLICE  5
+ #define CONFIG_RETYPE_FAN_OUT_LIMIT  256
+@@ -172,7 +174,7 @@
+ /* disabled: CONFIG_KERNEL_FWHOLE_PROGRAM */
+ /* disabled: CONFIG_DANGEROUS_CODE_INJECTION */
+ /* disabled: CONFIG_DEBUG_DISABLE_PREFETCHERS */
+-#define CONFIG_SET_TLS_BASE_SELF  1
++/* disabled: CONFIG_SET_TLS_BASE_SELF */
+ /* disabled: CONFIG_CLZ_32 */
+ /* disabled: CONFIG_CLZ_64 */
+ /* disabled: CONFIG_CTZ_32 */
+
+== KERNEL userspace-driver: diff en src del kernel (DEBE quedar explicito) ==
+Busqueda en ruta de A2 (sandbox /tmp/opencode/sel4-direct2/driver-userspace y repo src/drivers-userspace/):
+/tmp/opencode/sel4-direct2/driver-userspace:
+total 70976
+drwxrwxr-x 6 e e     4096 dic 12 08:37 .
+drwxrwxr-x 5 e e     4096 dic 12 08:24 ..
+drwxrwxr-x 3 e e     4096 dic 12 08:38 build-src
+-rw-rw-r-- 1 e e     4640 dic 12 08:35 core_check.o
+-rwxrwxr-x 1 e e    16392 dic 12 08:36 host_probe_test
+-rw-rw-r-- 1 e e     1477 dic 12 08:35 host_probe_test.c
+drwxr--r-- 7 e e     4096 mar 21  2021 microkit-sdk-2.4.0
+-rw-rw-r-- 1 e e 72615897 dic 12 08:37 microkit-sdk-2.4.0-linux-x86-64.tar.gz
+drwxrwxr-x 6 e e     4096 dic 12 08:36 stubs
+drwxrwxr-x 3 e e     4096 dic 12 08:36 stubtest
+
+/tmp/opencode/sel4-direct2/driver-userspace/build-src:
+total 44
+drwxrwxr-x 3 e e 4096 dic 12 08:38 .
+drwxrwxr-x 6 e e 4096 dic 12 08:37 ..
+drwxrwxr-x 2 e e 4096 dic 12 08:38 build
+-rw-rw-r-- 1 e e 3881 dic 12 08:38 Makefile
+-rw-rw-r-- 1 e e 2670 dic 12 08:38 qemu-serial.log
+-rw-rw-r-- 1 e e 4831 dic 12 08:37 virtio_console_probe.c
+-rw-rw-r-- 1 e e 8120 dic 12 08:38 virtio_console_probe_core.c
+-rw-rw-r-- 1 e e 3107 dic 12 08:37 virtio_console_probe_core.h
+-rw-rw-r-- 1 e e 1808 dic 12 08:37 virtio_console_probe.system
+
+/tmp/opencode/sel4-direct2/driver-userspace/build-src/build:
+total 3524
+drwxrwxr-x 2 e e    4096 dic 12 08:38 .
+drwxrwxr-x 3 e e    4096 dic 12 08:38 ..
+-rw-rw-r-- 1 e e   27663 dic 12 08:38 capdl_spec.json
+-rw-rw-r-- 1 e e  233468 dic 12 08:38 initialiser.elf
+-rw-rw-r-- 1 e e    3707 dic 12 08:38 report.txt
+-rw-r--r-- 1 e e 1516352 dic 12 08:38 sel4_32.elf
+-rw-r--r-- 1 e e 1527144 dic 12 08:38 sel4.elf
+-rw-rw-r-- 1 e e   59704 dic 12 08:38 virtio_console_probe_core.o
+-rwxrwxr-x 1 e e  117888 dic 12 08:38 virtio_console_probe.elf
+-rw-rw-r-- 1 e e  104296 dic 12 08:38 virtio_console_probe.o
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0:
+total 36
+drwxr--r--  7 e e 4096 mar 21  2021 .
+drwxrwxr-x  6 e e 4096 dic 12 08:37 ..
+drwxr--r--  2 e e 4096 mar 21  2021 bin
+drwxr--r-- 31 e e 4096 mar 21  2021 board
+drwxr--r--  2 e e 4096 mar 21  2021 doc
+drwxr--r--  8 e e 4096 mar 21  2021 example
+-rw-r--r--  1 e e  749 mar 21  2021 LICENSE.md
+drwxr--r--  2 e e 4096 mar 21  2021 LICENSES
+-rw-r--r--  1 e e    6 mar 21  2021 VERSION
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/bin:
+total 1384
+drwxr--r-- 2 e e    4096 mar 21  2021 .
+drwxr--r-- 7 e e    4096 mar 21  2021 ..
+-rwxr-xr-x 1 e e 1407176 mar 21  2021 microkit
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board:
+total 124
+drwxr--r-- 31 e e 4096 mar 21  2021 .
+drwxr--r--  7 e e 4096 mar 21  2021 ..
+drwxr--r--  5 e e 4096 mar 21  2021 ariane
+drwxr--r--  5 e e 4096 mar 21  2021 cheshire
+drwxr--r--  8 e e 4096 mar 21  2021 hifive_p550
+drwxr--r--  8 e e 4096 mar 21  2021 imx8mm_evk
+drwxr--r--  8 e e 4096 mar 21  2021 imx8mp_evk
+drwxr--r--  8 e e 4096 mar 21  2021 imx8mp_iotgate
+drwxr--r--  8 e e 4096 mar 21  2021 imx8mq_evk
+drwxr--r--  5 e e 4096 mar 21  2021 kria_k26
+drwxr--r--  8 e e 4096 mar 21  2021 maaxboard
+drwxr--r--  8 e e 4096 mar 21  2021 odroidc2
+drwxr--r--  8 e e 4096 mar 21  2021 odroidc4
+drwxr--r--  8 e e 4096 mar 21  2021 qemu_virt_aarch64
+drwxr--r--  8 e e 4096 mar 21  2021 qemu_virt_aarch64_el1
+drwxr--r--  8 e e 4096 mar 21  2021 qemu_virt_riscv64
+drwxr--r--  5 e e 4096 mar 21  2021 rock3b
+drwxr--r--  8 e e 4096 mar 21  2021 rockpro64
+drwxr--r--  8 e e 4096 mar 21  2021 rpi4b_1gb
+drwxr--r--  8 e e 4096 mar 21  2021 rpi4b_2gb
+drwxr--r--  8 e e 4096 mar 21  2021 rpi4b_4gb
+drwxr--r--  8 e e 4096 mar 21  2021 rpi4b_8gb
+drwxr--r--  8 e e 4096 mar 21  2021 rpi5b_2gb
+drwxr--r--  5 e e 4096 mar 21  2021 serengeti
+drwxr--r--  8 e e 4096 mar 21  2021 star64
+drwxr--r--  8 e e 4096 mar 21  2021 stm32mp2
+drwxr--r--  8 e e 4096 mar 21  2021 tqma8xqp1gb
+drwxr--r--  8 e e 4096 mar 21  2021 ultra96v2
+drwxr--r--  8 e e 4096 mar 21  2021 x86_64_generic
+drwxr--r--  8 e e 4096 mar 21  2021 x86_64_generic_vtx
+drwxr--r--  8 e e 4096 mar 21  2021 zcu102
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane:
+total 20
+drwxr--r--  5 e e 4096 mar 21  2021 .
+drwxr--r-- 31 e e 4096 mar 21  2021 ..
+drwxr--r--  5 e e 4096 mar 21  2021 benchmark
+drwxr--r--  5 e e 4096 mar 21  2021 debug
+drwxr--r--  5 e e 4096 mar 21  2021 release
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane/benchmark:
+total 36
+drwxr--r-- 5 e e 4096 mar 21  2021 .
+drwxr--r-- 5 e e 4096 mar 21  2021 ..
+-rw-r--r-- 1 e e   61 mar 21  2021 address_space_constants.json
+drwxr--r-- 2 e e 4096 mar 21  2021 elf
+drwxr--r-- 6 e e 4096 mar 21  2021 include
+-rw-r--r-- 1 e e 1098 mar 21  2021 invocations_all.json
+drwxr--r-- 2 e e 4096 mar 21  2021 lib
+-rw-r--r-- 1 e e  234 mar 21  2021 object_sizes.json
+-rw-r--r-- 1 e e  222 mar 21  2021 platform_gen.json
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane/benchmark/elf:
+total 480
+drwxr--r-- 2 e e   4096 mar 21  2021 .
+drwxr--r-- 5 e e   4096 mar 21  2021 ..
+-rw-r--r-- 1 e e 321360 mar 21  2021 initialiser.elf
+-rw-r--r-- 1 e e  26776 mar 21  2021 loader.elf
+-rw-r--r-- 1 e e  48176 mar 21  2021 monitor.elf
+-rw-r--r-- 1 e e  81560 mar 21  2021 sel4.elf
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane/benchmark/include:
+total 52
+drwxr--r-- 6 e e  4096 mar 21  2021 .
+drwxr--r-- 5 e e  4096 mar 21  2021 ..
+drwxr--r-- 2 e e  4096 mar 21  2021 api
+-rw-r--r-- 1 e e    75 mar 21  2021 autoconf.h
+drwxr--r-- 2 e e  4096 mar 21  2021 interfaces
+drwxr--r-- 2 e e  4096 mar 21  2021 kernel
+-rw-r--r-- 1 e e 20925 mar 21  2021 microkit.h
+drwxr--r-- 6 e e  4096 mar 21  2021 sel4
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane/benchmark/include/api:
+total 20
+drwxr--r-- 2 e e 4096 mar 21  2021 .
+drwxr--r-- 6 e e 4096 mar 21  2021 ..
+-rw-r--r-- 1 e e 4114 mar 21  2021 syscall.xml
+-rw-r--r-- 1 e e 2245 mar 21  2021 syscall.xsd
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane/benchmark/include/interfaces:
+total 272
+drwxr--r-- 2 e e   4096 mar 21  2021 .
+drwxr--r-- 6 e e   4096 mar 21  2021 ..
+-rw-r--r-- 1 e e  18460 mar 21  2021 object-api-arch.xml
+-rw-r--r-- 1 e e    146 mar 21  2021 object-api-sel4-arch.xml
+-rw-r--r-- 1 e e  96574 mar 21  2021 object-api.xml
+-rw-r--r-- 1 e e 144128 mar 21  2021 sel4_client.h
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane/benchmark/include/kernel:
+total 20
+drwxr--r-- 2 e e 4096 mar 21  2021 .
+drwxr--r-- 6 e e 4096 mar 21  2021 ..
+-rw-r--r-- 1 e e 5111 mar 21  2021 gen_config.h
+-rw-r--r-- 1 e e 4021 mar 21  2021 gen_config.json
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane/benchmark/include/sel4:
+total 192
+drwxr--r-- 6 e e  4096 mar 21  2021 .
+drwxr--r-- 6 e e  4096 mar 21  2021 ..
+drwxr--r-- 2 e e  4096 mar 21  2021 arch
+-rw-r--r-- 1 e e  1167 mar 21  2021 assert.h
+-rw-r--r-- 1 e e   352 mar 21  2021 benchmark_tracepoints_types.h
+-rw-r--r-- 1 e e  1670 mar 21  2021 benchmark_track_types.h
+-rw-r--r-- 1 e e  1561 mar 21  2021 benchmark_utilisation_types.h
+-rw-r--r-- 1 e e   506 mar 21  2021 bootinfo.h
+-rw-r--r-- 1 e e  6030 mar 21  2021 bootinfo_types.h
+-rw-r--r-- 1 e e   215 mar 21  2021 config.h
+-rw-r--r-- 1 e e  3744 mar 21  2021 constants.h
+-rw-r--r-- 1 e e   606 mar 21  2021 debug_assert.h
+-rw-r--r-- 1 e e  4410 mar 21  2021 deprecated.h
+-rw-r--r-- 1 e e   572 mar 21  2021 errors.h
+-rw-r--r-- 1 e e  2893 mar 21  2021 faults.h
+-rw-r--r-- 1 e e  2523 mar 21  2021 functions.h
+-rw-r--r-- 1 e e   377 mar 21  2021 gen_config.h
+-rw-r--r-- 1 e e   312 mar 21  2021 gen_config.json
+-rw-r--r-- 1 e e  2234 mar 21  2021 invocation.h
+-rw-r--r-- 1 e e  2018 mar 21  2021 macros.h
+drwxr--r-- 2 e e  4096 mar 21  2021 mode
+-rw-r--r-- 1 e e   582 mar 21  2021 objecttype.h
+drwxr--r-- 3 e e  4096 mar 21  2021 plat
+drwxr--r-- 2 e e  4096 mar 21  2021 sel4_arch
+-rw-r--r-- 1 e e   611 mar 21  2021 sel4.h
+-rw-r--r-- 1 e e 20043 mar 21  2021 shared_types_gen.h
+-rw-r--r-- 1 e e  1434 mar 21  2021 shared_types.h
+-rw-r--r-- 1 e e   542 mar 21  2021 shared_types.pbf
+-rw-r--r-- 1 e e  4947 mar 21  2021 simple_types.h
+-rw-r--r-- 1 e e  2592 mar 21  2021 syscall.h
+-rw-r--r-- 1 e e 14943 mar 21  2021 syscalls.h
+-rw-r--r-- 1 e e  7676 mar 21  2021 syscalls_master.h
+-rw-r--r-- 1 e e 11310 mar 21  2021 syscalls_mcs.h
+-rw-r--r-- 1 e e  1189 mar 21  2021 types.h
+-rw-r--r-- 1 e e   874 mar 21  2021 virtual_client.h
+
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/ariane/benchmark/include/sel4/arch:
+total 76
+drwxr--r-- 2 e e  4096 mar 21  2021 .
+drwxr--r-- 6 e e  4096 mar 21  2021 ..
+-rw-r--r-- 1 e e   120 mar 21  2021 constants.h
+-rw-r--r-- 1 e e   139 mar 21  2021 deprecated.h
+-rw-r--r-- 1 e e   118 mar 21  2021 exIPC.h
+-rw-r--r-- 1 e e   566 mar 21  2021 invocation.h
+-rw-r--r-- 1 e e   118 mar 21  2021 mapping.h
+/home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace:
+total 12
+drwxrwxr-x 3 e e 4096 dic 12 08:34 .
+drwxrwxr-x 4 e e 4096 dic 12 08:34 ..
+drwxrwxr-x 3 e e 4096 dic 12 08:38 virtio-console
+
+/home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console:
+total 56
+drwxrwxr-x 3 e e  4096 dic 12 08:38 .
+drwxrwxr-x 3 e e  4096 dic 12 08:34 ..
+-rw-rw-r-- 1 e e  3881 dic 12 08:38 Makefile
+-rw-rw-r-- 1 e e 12786 dic 12 08:38 README.md
+drwxrwxr-x 2 e e  4096 dic 12 08:35 sel4test
+-rw-rw-r-- 1 e e  4831 dic 12 08:34 virtio_console_probe.c
+-rw-rw-r-- 1 e e  8120 dic 12 08:36 virtio_console_probe_core.c
+-rw-rw-r-- 1 e e  3107 dic 12 08:35 virtio_console_probe_core.h
+-rw-rw-r-- 1 e e  1808 dic 12 08:36 virtio_console_probe.system
+
+/home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console/sel4test:
+total 20
+drwxrwxr-x 2 e e  4096 dic 12 08:35 .
+drwxrwxr-x 3 e e  4096 dic 12 08:38 ..
+-rw-rw-r-- 1 e e 11678 dic 12 08:35 virtio_console_personality.c
+--- main repo: estado de src/drivers-userspace (driver userspace de A2) ---
+?? src/drivers-userspace/
+--- main repo: hay src del kernel seL4 en este repo? ---
+drivers-userspace
+ubuntu-userland
+/home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/ubuntu-userland/manifest-sel4-boot.txt
+--- arboles con .git bajo /tmp/opencode/sel4-direct2 (kernels de A2/B2) ---
+--- arbol kernel A1 (work-src): status + diff --stat HEAD (ESTE es el arbol del parche in-kernel de A1, NO el del driver userspace) ---
+A  include/drivers/virtio-console.h
+M  src/arch/x86/config.cmake
+A  src/drivers/virtio/config.cmake
+A  src/drivers/virtio/console_probe.c
+M  src/plat/pc99/machine/hardware.c
+?? build-baseline/
+?? build-off/
+?? build-virtio/
+ include/drivers/virtio-console.h   |  14 +++++
+ src/arch/x86/config.cmake          |   5 ++
+ src/drivers/virtio/config.cmake    |  29 +++++++++++
+ src/drivers/virtio/console_probe.c | 103 +++++++++++++++++++++++++++++++++++++
+ src/plat/pc99/machine/hardware.c   |   5 ++
+ 5 files changed, 156 insertions(+)
+diff --name-status HEAD -- src include (arbol A1 in-kernel):
+A	include/drivers/virtio-console.h
+M	src/arch/x86/config.cmake
+A	src/drivers/virtio/config.cmake
+A	src/drivers/virtio/console_probe.c
+M	src/plat/pc99/machine/hardware.c
+--- checks en cualquier arbol kernel hallado bajo sel4-direct2 ---
+ningun arbol kernel con .git bajo /tmp/opencode/sel4-direct2 en esta corrida (el kernel de A2 es el ELF precompilado del SDK Microkit, sin arbol fuente)
+--- kernels ELF bajo sel4-direct2 (A2) ---
+11678 /tmp/opencode/sel4-direct2/driver-userspace/stubtest/tests/virtio_console_personality.c
+59704 /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/virtio_console_probe_core.o
+104296 /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/virtio_console_probe.o
+117888 /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/virtio_console_probe.elf
+3107 /tmp/opencode/sel4-direct2/driver-userspace/build-src/virtio_console_probe_core.h
+4831 /tmp/opencode/sel4-direct2/driver-userspace/build-src/virtio_console_probe.c
+8120 /tmp/opencode/sel4-direct2/driver-userspace/build-src/virtio_console_probe_core.c
+1808 /tmp/opencode/sel4-direct2/driver-userspace/build-src/virtio_console_probe.system
+1166352 /tmp/opencode/sel4-direct2/userspace-iso/out/kernel-x86_64-pc99
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /tmp/opencode/sel4-direct2/userspace-iso/out/kernel-x86_64-pc99
+/tmp/opencode/sel4-direct2/userspace-iso/out/kernel-x86_64-pc99: ELF 32-bit LSB executable, Intel 80386, version 1 (SYSV), statically linked, with debug_info, not stripped
+--- A2 Microkit: kernel prístino bit-identico al SDK upstream (diff vacio por identidad) ---
+-rw-r--r-- 1 e e 1516352 mar 21  2021 /tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/x86_64_generic/debug/elf/sel4_32.elf
+d77257b4d88d7c2f6041c8a777575f47e3a828c826a89012870498b631e9cf1a  /tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/x86_64_generic/debug/elf/sel4_32.elf
+/tmp/opencode/sel4-direct2/driver-userspace/microkit-sdk-2.4.0/board/x86_64_generic/debug/elf/sel4_32.elf: ELF 32-bit LSB executable, Intel 80386, version 1 (SYSV), statically linked, with debug_info, not stripped
+-rw-r--r-- 1 e e 1516352 dic 12 08:38 /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/sel4_32.elf
+d77257b4d88d7c2f6041c8a777575f47e3a828c826a89012870498b631e9cf1a  /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/sel4_32.elf
+/tmp/opencode/sel4-direct2/driver-userspace/build-src/build/sel4_32.elf: ELF 32-bit LSB executable, Intel 80386, version 1 (SYSV), statically linked, with debug_info, not stripped
+-rw-r--r-- 1 e e 1527144 dic 12 08:38 /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/sel4.elf
+1aeae8c314436f0ba49061c40608e9d670a785342aee4a29614205692de0c4f6  /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/sel4.elf
+/tmp/opencode/sel4-direct2/driver-userspace/build-src/build/sel4.elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, with debug_info, not stripped
+-rw-rw-r-- 1 e e 233468 dic 12 08:38 /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/initialiser.elf
+e64caf078694352693bdfa4092e827379e41abd8daf965d471a2714fc9baa7a0  /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/initialiser.elf
+/tmp/opencode/sel4-direct2/driver-userspace/build-src/build/initialiser.elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, stripped
+-rwxrwxr-x 1 e e 117888 dic 12 08:38 /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/virtio_console_probe.elf
+8d1a1031ed8a142ef3c5901a7604ff10ba67dfd3b99c2d3e130fc1a967e5f35f  /tmp/opencode/sel4-direct2/driver-userspace/build-src/build/virtio_console_probe.elf
+/tmp/opencode/sel4-direct2/driver-userspace/build-src/build/virtio_console_probe.elf: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, with debug_info, not stripped
+cmp SDK-sel4_32 vs build-sel4_32 (sin salida = identicos):
+IDENTICOS: el kernel del driver userspace es el precompilado upstream sin cambios
+fuentes repo vs build-src (diff -r --brief; solo deben diferir build/, log, README, sel4test/):
+Sólo en /tmp/opencode/sel4-direct2/driver-userspace/build-src: build
+Sólo en /tmp/opencode/sel4-direct2/driver-userspace/build-src: qemu-serial.log
+Sólo en /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console: README.md
+Sólo en /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console: sel4test
+90b7be82f0576169a5dd509426a35bc97864466ba08baab79e694536b168d137  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console/Makefile
+0a0e91a9bc0d41cf5eac49bd195adba91c387c4675de3848ac9b99fac67aa590  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console/README.md
+f08281e441b690bd1d9ea6df83bcf09879aade6ee89106bf37bd29ca268d161b  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console/virtio_console_probe.c
+0c6b8b84d82f51aaa742647a0cb38da0849ff5b4c95434c055f7c57f950a8239  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console/virtio_console_probe_core.c
+a2f04c82e82d0379e318bc39a77811d6e418d30b0e7d600e2f3923f3a5ebb33d  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console/virtio_console_probe_core.h
+3299d8c467fd6678702269983666034be85a8f6ec623fd3c6ec98576395cd878  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/drivers-userspace/virtio-console/virtio_console_probe.system
+verificacion independiente C2 del boot del PD: evidence/verify-iso2/qemu-boot-virtio-userspace.log
+virtio-console probe: scanning PCI config space for vendor 0x1af4
+virtio-console probe: FOUND 00:04.0 vendor=0x1af4 device_id=0x1003 class=0x07 BAR0=0x0000c041 BAR1=0xfebb1000 <- virtio-console (device type 3)
+virtio-console probe: 1 virtio PCI device(s), 1 virtio-console device(s) found
+
+== B: artefacto final imagen/rootfs ==
+-rwxrwxr-x 1 e e 20426 dic 12 08:32 /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/scripts/make-sel4-boot-image.sh
+-rwxrwxr-x 1 e e 16242 dic 12 08:11 /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/scripts/make-ubuntu-direct-iso.sh
+19bbc958b9eac49ff9b8da83ed4783677142062139cbb53a7cc25888a372e609  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/scripts/make-sel4-boot-image.sh
+2df45cce9caeeeb81bc86e1fbc8dd656a537e1a4c28ebcde60c61d5d4ec4d397  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/scripts/make-ubuntu-direct-iso.sh
+/tmp/opencode/sel4-direct2/userspace-iso/out:
+total 10308
+drwxrwxr-x 2 e e    4096 dic 12 08:32 .
+drwxrwxr-x 6 e e    4096 dic 12 08:35 ..
+-rwxrwxr-x 1 e e 1166352 dic 12 08:35 kernel-x86_64-pc99
+-rw-rw-r-- 1 e e    9336 dic 12 08:35 MANIFEST.txt
+-rwxrwxr-x 1 e e 4602840 dic 12 08:35 sel4-ubuntu-boot.img
+-rw-rw-r-- 1 e e 4760538 dic 12 08:35 ubuntu_guest_payload.h
+-rwxrwxr-x 1 e e 1166352 dic 12 08:35 /tmp/opencode/sel4-direct2/userspace-iso/out/kernel-x86_64-pc99
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /tmp/opencode/sel4-direct2/userspace-iso/out/kernel-x86_64-pc99
+/tmp/opencode/sel4-direct2/userspace-iso/out/kernel-x86_64-pc99: ELF 32-bit LSB executable, Intel 80386, version 1 (SYSV), statically linked, with debug_info, not stripped
+-rw-rw-r-- 1 e e 9336 dic 12 08:35 /tmp/opencode/sel4-direct2/userspace-iso/out/MANIFEST.txt
+943d0cd66ebf8d392f79d7241b9d5e4566768166b330231ea70af40587c6848b  /tmp/opencode/sel4-direct2/userspace-iso/out/MANIFEST.txt
+/tmp/opencode/sel4-direct2/userspace-iso/out/MANIFEST.txt: ASCII text, with very long lines (303)
+-rwxrwxr-x 1 e e 4602840 dic 12 08:35 /tmp/opencode/sel4-direct2/userspace-iso/out/sel4-ubuntu-boot.img
+a6bb90e1ff0307b3b8edf10756ad70b4a6b7a1f3750b045c62c1f6d7f9667b43  /tmp/opencode/sel4-direct2/userspace-iso/out/sel4-ubuntu-boot.img
+/tmp/opencode/sel4-direct2/userspace-iso/out/sel4-ubuntu-boot.img: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, BuildID[sha1]=97875f955e84d524d796c5bffaaae34c6883d0e8, with debug_info, not stripped
+-rw-rw-r-- 1 e e 4760538 dic 12 08:35 /tmp/opencode/sel4-direct2/userspace-iso/out/ubuntu_guest_payload.h
+c99cf1d13cd4188d5e064cf2ef006e6f1e79346d3cfec366877206deeb192421  /tmp/opencode/sel4-direct2/userspace-iso/out/ubuntu_guest_payload.h
+/tmp/opencode/sel4-direct2/userspace-iso/out/ubuntu_guest_payload.h: C source, ASCII text
+-rw-rw-r-- 1 e e 2413403 dic 12 08:11 /tmp/opencode/sel4-direct/userspace/out/initrd.img
+caaf1672efaf0c3a20abd44433363e784b1369fb7b2c621c52892ff5d4d0d86d  /tmp/opencode/sel4-direct/userspace/out/initrd.img
+/tmp/opencode/sel4-direct/userspace/out/initrd.img: gzip compressed data, max compression, from Unix, original size modulo 2^32 5113856
+-rw-rw-r-- 1 e e 7451 dic 12 08:11 /tmp/opencode/sel4-direct/userspace/out/manifest.txt
+20bea5491bdab8761ee347141ef41ddf34aeb9a69bf057c4708a4dbf3a9d499d  /tmp/opencode/sel4-direct/userspace/out/manifest.txt
+/tmp/opencode/sel4-direct/userspace/out/manifest.txt: ASCII text
+-rw-rw-r-- 1 e e 2413403 dic 12 08:11 /tmp/opencode/sel4-direct/userspace/out/rootfs.cpio.gz
+caaf1672efaf0c3a20abd44433363e784b1369fb7b2c621c52892ff5d4d0d86d  /tmp/opencode/sel4-direct/userspace/out/rootfs.cpio.gz
+/tmp/opencode/sel4-direct/userspace/out/rootfs.cpio.gz: gzip compressed data, max compression, from Unix, original size modulo 2^32 5113856
+-rw-rw-r-- 1 e e 21170176 dic 12 08:11 /tmp/opencode/sel4-direct/userspace/out/ubuntu-direct.iso
+773b0663ce082eac8b0a75ccdd001a0b020843fcd868fb6a68f21585ac05e6c3  /tmp/opencode/sel4-direct/userspace/out/ubuntu-direct.iso
+/tmp/opencode/sel4-direct/userspace/out/ubuntu-direct.iso: ISO 9660 CD-ROM filesystem data 'UBUNTU_DIRECT' (bootable)
+--- ENOSYS/panic markers se evaluan en qemu-boot-final.log (ver RESULT.md) ---

@@ -1,0 +1,4 @@
+	linux-vdso.so.1 (0x000073b06236c000)
+	libpthread.so.0 => /lib/x86_64-linux-gnu/libpthread.so.0 (0x000073b062348000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x000073b062000000)
+	/lib64/ld-linux-x86-64.so.2 (0x000073b06236e000)

@@ -1,0 +1,26 @@
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: CMAKE_BUILD_TYPE=Debug
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+check-config on baseline (rerun for record):
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: CMAKE_BUILD_TYPE=Debug
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+exit=1

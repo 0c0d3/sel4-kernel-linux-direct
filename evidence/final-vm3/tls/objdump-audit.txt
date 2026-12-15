@@ -1,0 +1,31 @@
+TLS-UNLOCK objdump/nm audit (2026-12-12T13:19:34-03:00)
+
+kernel: /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+/* disabled: CONFIG_FSGSBASE_INST */
+/* disabled: CONFIG_FSGSBASE_GDT */
+#define CONFIG_FSGSBASE_MSR  1
+
+host libs  (/usr/lib/x86_64-linux-gnu/libssl.a libcrypto.a):
+  %fs:0x28 = 3288
+  __stack_chk symbols = 510
+
+rebuilt libs (/tmp/opencode/sel4-direct6/tlsfix/openssl-install/lib64):
+  %fs:0x28 = 0
+  __stack_chk symbols = 0
+  *fsbase insns = 0
+
+final root-task.elf (/tmp/opencode/sel4-direct6/tlsfix/disp/out/root-task.elf, boot final):
+  %fs:0x28 = 0
+  *fsbase insns = 0
+  call __stack_chk_fail = 0
+  any %fs: (incl. false positives in AES/Camellia tables) = 7
+
+note: __stack_chk_fail symbol exists in ELF only as the freestanding stub
+definition from openssl_freestanding_stubs.c (linked object); 0 call sites above.
+
+final log checks:
+  'user exception' count in serial-final.log = 0
+  'TLSTEST PASS' count = 1
+[net] TLS result status=200 blen=132 err=-
+TLSTEST body[:200]=<html><head><title>W2-TLS-MARKER</title></head><body><h1>W2 TLS-MARKER https ok</h1><p>W2-TLS-MARKER tls-plain-ok</p></body></html>

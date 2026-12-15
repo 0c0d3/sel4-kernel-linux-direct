@@ -1,0 +1,20 @@
+# ff-clock evidence hashes (2026-12-14T14:32:23Z)
+# delivered ELF:
+5c02fe05ae20106fe9e7807860ebf0c4f1164b3b9b52805ac13ee663bfd62646  proj/out/root-task.elf
+# delivered patch:
+605ff9a7cda8688d84fa993e38d58f83ee91d40a8e4138af869fff27e0b6044d  ff-clock.patch
+# pristine seL4 kernel (untouched):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# serial logs (gzip):
+2036009a3357e3fae2f988dddd848b6d1cab48a289e5c9a517dd552534e28c2a  evidence/clock/logs/clock-ff-10.log.gz
+bcd796ea8fa4e6580d0e73957e56ca11903214f29f074fae510b69d810571b67  evidence/clock/logs/clock-ff-3.log.gz
+e821d4c799a6ff712eb7ed7305afb759a20dc28af44aad3e057c9bf9b44dce2f  evidence/clock/logs/clock-ff-4.log.gz
+b5aba4c59c0efd858ca5690d7a64c2b8aa6ae266c219a707dd450e517d11846c  evidence/clock/logs/clock-ff-5.log.gz
+f84123762224351535a32b0bacf62fbc48e346ce7919c6a42e98c7a69885d2d1  evidence/clock/logs/clock-ff-6.log.gz
+020ddcbd64c80a682955fc9c6429c66b1bf421830f08a2453c0e9a96f310dcf5  evidence/clock/logs/clock-ff-7.log.gz
+efac11725a41da09139616b410b2e25790a92681a8cebda9ecdbf0931bc86930  evidence/clock/logs/clock-ff-8.log.gz
+a6b7a139db226a4de7618d4a8cb93234cac03f317ff6bcc16e32e3c1b7c73789  evidence/clock/logs/clock-ff-9.log.gz
+e6ec34b2a40d51c758166882cfb1dfca36a6ebfc61dcae60625144f444e8e0ca  evidence/clock/logs/clock-final-11.log.gz
+d56ce7911593fa3bb701a150d7d2153e22bf20e5c780a8646ebbae31e797473c  evidence/clock/logs/clock-final-12.log.gz
+5076bd88bca307c6416e487344de5267e2f334cf6adf4a3dbc184f95da2265f0  evidence/clock/logs/clock-reg-1.log.gz
+1cda1c06f083600e0ca7886a551c17bf35d2dd6ab710e10630653b0a5c3ab33e  evidence/clock/logs/clock-reg-2.log.gz

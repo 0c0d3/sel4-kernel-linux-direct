@@ -1,0 +1,24 @@
+drive_desktop.py output
+monitor connected
+ready marker 'COMPOSITOR: presented': False
+screendump frame-1-initial: exists=True size=921615
+qemu exit: 0
+PNG captures/cycle05-gtk1/frame-1-initial.png stats={'size': (640, 480), 'mean_rgb': [0.4, 0.4, 0.4], 'nonblack_pct_64x48': 1.3}
+
+{
+  "qemu_cmd": "qemu-system-x86_64 -cpu Nehalem,-vme,+pdpe1gb,-xsave,-xsaveopt,-xsavec,-fsgsbase,-invpcid,+syscall,+lm,enforce -smp 1 -m 3072 -display none -serial file:captures/cycle05-gtk1/serial.log -monitor unix:captures/cycle05-gtk1/monitor.sock,server,nowait -no-reboot -vga none -device virtio-gpu-pci,id=gpu0 -drive file=work/desktop.img,if=none,id=ffdisk,format=raw,readonly=on -device virtio-blk-pci,drive=ffdisk,disable-modern=on -kernel /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99 -initrd work/root-task.elf",
+  "frames": {
+    "frame-1-initial.ppm": {
+      "size": [
+        640,
+        480
+      ],
+      "mean_rgb": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "nonblack_pct_64x48": 1.3
+    }
+  }
+}

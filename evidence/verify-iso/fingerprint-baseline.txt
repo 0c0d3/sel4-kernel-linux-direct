@@ -1,0 +1,136 @@
+== fingerprint: baseline ==
+date: 2026-12-12T08:09:09-03:00
+host: Linux e 7.3.8-hardened #2 SMP PREEMPT_DYNAMIC Wed Dec  9 06:34:03 -03 2026 x86_64 x86_64 x86_64 GNU/Linux
+gcc: gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+ld: GNU ld (GNU Binutils for Ubuntu) 2.42
+cmake: cmake version 3.28.3
+ninja: 1.11.1
+--- source tree ---
+src: <none given>
+--- gen_config.h: /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/kernel-gen_config.h ---
+371fb6b0bb95271bd007c2f514ea28215ee3275362f103f1bde9ef5876dc09c6  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/kernel-gen_config.h
+/* disabled: CONFIG_PLAT_IMX7 */
+#define CONFIG_ARCH_X86_64  1
+#define CONFIG_SEL4_ARCH  x86_64
+#define CONFIG_ARCH_X86  1
+/* disabled: CONFIG_PLAT_ALLWINNERA20 */
+/* disabled: CONFIG_PLAT_AM335X */
+/* disabled: CONFIG_PLAT_ARIANE */
+/* disabled: CONFIG_PLAT_BCM2711 */
+/* disabled: CONFIG_PLAT_BCM2712 */
+/* disabled: CONFIG_PLAT_BCM2837 */
+/* disabled: CONFIG_PLAT_CHESHIRE */
+/* disabled: CONFIG_PLAT_HIFIVE_P550 */
+/* disabled: CONFIG_PLAT_EXYNOS5 */
+/* disabled: CONFIG_PLAT_FVP */
+/* disabled: CONFIG_PLAT_HIFIVE */
+/* disabled: CONFIG_PLAT_IMX6 */
+/* disabled: CONFIG_PLAT_IMX7_SABRE */
+/* disabled: CONFIG_PLAT_IMX8MQ_EVK */
+/* disabled: CONFIG_PLAT_IMX8MM_EVK */
+/* disabled: CONFIG_PLAT_IMX8MP_EVK */
+/* disabled: CONFIG_PLAT_IMX93 */
+/* disabled: CONFIG_PLAT_MAAXBOARD */
+/* disabled: CONFIG_PLAT_ODROIDC2 */
+/* disabled: CONFIG_PLAT_ODROIDC4 */
+/* disabled: CONFIG_PLAT_OMAP3 */
+#define CONFIG_PLAT_PC99  1
+/* disabled: CONFIG_PLAT_POLARFIRE */
+/* disabled: CONFIG_PLAT_QEMU_ARM_VIRT */
+/* disabled: CONFIG_PLAT_QEMU_RISCV_VIRT */
+/* disabled: CONFIG_PLAT_QUARTZ64 */
+/* disabled: CONFIG_PLAT_RK3568 */
+/* disabled: CONFIG_PLAT_ROCKETCHIP */
+/* disabled: CONFIG_PLAT_ROCKPRO64 */
+/* disabled: CONFIG_PLAT_BANANAPIF3 */
+/* disabled: CONFIG_PLAT_SPIKE */
+/* disabled: CONFIG_PLAT_STAR64 */
+/* disabled: CONFIG_PLAT_STM32MP2 */
+/* disabled: CONFIG_PLAT_TK1 */
+/* disabled: CONFIG_PLAT_TQMA8XQP1GB */
+/* disabled: CONFIG_PLAT_TX1 */
+/* disabled: CONFIG_PLAT_TX2 */
+/* disabled: CONFIG_PLAT_ZYNQ7000 */
+/* disabled: CONFIG_PLAT_ZYNQMP */
+/* disabled: CONFIG_KERNEL_MCS */
+/* disabled: CONFIG_ENABLE_BENCHMARKS */
+#define CONFIG_ARCH_X86_NEHALEM  1
+/* disabled: CONFIG_ARCH_X86_GENERIC */
+/* disabled: CONFIG_ARCH_X86_WESTMERE */
+/* disabled: CONFIG_ARCH_X86_SANDY */
+/* disabled: CONFIG_ARCH_X86_IVY */
+/* disabled: CONFIG_ARCH_X86_HASWELL */
+/* disabled: CONFIG_ARCH_X86_BROADWELL */
+/* disabled: CONFIG_ARCH_X86_SKYLAKE */
+/* disabled: CONFIG_VTX */
+/* disabled: CONFIG_X86_64_VTX_64BIT_GUESTS */
+/* disabled: CONFIG_IOMMU */
+#define CONFIG_SYSCALL  1
+#define CONFIG_KERNEL_X86_SYSCALL  syscall
+#define CONFIG_KERNEL_X86_FPU  FXSAVE
+#define CONFIG_HAVE_FPU  1
+#define CONFIG_FASTPATH  1
+/* disabled: CONFIG_EXCEPTION_FASTPATH */
+#define CONFIG_NUM_DOMAINS  1
+/* disabled: CONFIG_SIGNAL_FASTPATH */
+/* disabled: CONFIG_ENABLE_SMP_SUPPORT */
+#define CONFIG_KERNEL_STACK_BITS  12
+/* disabled: CONFIG_VERIFICATION_BUILD */
+/* disabled: CONFIG_BINARY_VERIFICATION_BUILD */
+#define CONFIG_DEBUG_BUILD  1
+/* disabled: CONFIG_HARDWARE_DEBUG_API */
+#define CONFIG_PRINTING  1
+#define CONFIG_COLOUR_PRINTING  1
+#define CONFIG_KERNEL_OPT_LEVEL_O2  1
+/* disabled: CONFIG_KERNEL_OPT_LEVEL_OS */
+/* disabled: CONFIG_KERNEL_OPT_LEVEL_O0 */
+/* disabled: CONFIG_KERNEL_OPT_LEVEL_O1 */
+/* disabled: CONFIG_KERNEL_OPT_LEVEL_O3 */
+#define CONFIG_KERNEL_OPT_LEVEL  -O2
+--- build settings: /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/build-settings.txt ---
+b98120cb49217a534a00be83766acc3cb893d81adc4aeabc80b94da65d0ef48c  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/build-settings.txt
+CMAKE_BUILD_TYPE:STRING=Debug
+KernelArch:STRING=x86
+KernelBenchmarks:STRING=none
+KernelColourPrinting:BOOL=ON
+KernelDebugBuild:BOOL=ON
+KernelFastpath:BOOL=ON
+KernelIOMMU:BOOL=OFF
+KernelIsMCS:BOOL=OFF
+KernelPlatform:STRING=pc99
+KernelPrinting:BOOL=ON
+--- artifacts sha256/size ---
+-rwxrwxr-x 1 e e 1166352 dic  8 11:12 /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+-rwxrwxr-x 1 e e 4602840 dic  8 11:12 /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/sel4test-driver-image-x86_64-pc99
+eaf74d7df337cd31429abf33fe00dd9105f2a6c3d37c798c397cffec80e139df  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/sel4test-driver-image-x86_64-pc99
+script_exit_below_appended
+DISQUALIFIER	CONFIG_VERIFICATION_BUILD disabled (gen_config.h)
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+DISQUALIFIER	CONFIG_DEBUG_BUILD enabled (debug interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_PRINTING enabled (printing interfaces are an unverified feature)
+DISQUALIFIER	CONFIG_COLOUR_PRINTING enabled (colour printing interface)
+DISQUALIFIER	CONFIG_FASTPATH enabled (published X64 verified config: 'no fast path')
+DISQUALIFIER	build-settings: KernelDebugBuild=ON
+DISQUALIFIER	build-settings: KernelPrinting=ON
+DISQUALIFIER	build-settings: KernelColourPrinting=ON
+DISQUALIFIER	build-settings: KernelFastpath=ON
+DISQUALIFIER	build-settings: CMAKE_BUILD_TYPE=Debug
+RESULT: not a published verified configuration (see DISQUALIFIER lines above)
+check_exit=1
+--- MANIFEST.txt ---
+Project: seL4 Linux Integration - first build
+Built: 2026-12-08
+Platform: x86_64 (pc99), QEMU simulation
+Sources:
+  seL4test manifest: 0bcff49 (github.com/seL4/sel4test-manifest)
+  seL4 kernel:       3d13332
+Toolchain: gcc 13.3.0, cmake 4.5.1, ninja 1.13.2
+Test result: 144 passed, 59 disabled (verified on two cold boots)
+Artifacts:
+  kernel-x86_64-pc99                          1166352 bytes  sha256 cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a
+  sel4test-driver-image-x86_64-pc99           4602840 bytes  sha256 eaf74d7df337cd31429abf33fe00dd9105f2a6c3d37c798c397cffec80e139df
+Run:
+  qemu-system-x86_64 -cpu Nehalem,-vme,+pdpe1gb,-xsave,-xsaveopt,-xsavec,-fsgsbase,-invpcid,+syscall,+lm,enforce \
+    -smp 1 -nographic -serial mon:stdio -m size=3G \
+    -kernel kernel-x86_64-pc99 -initrd sel4test-driver-image-x86_64-pc99

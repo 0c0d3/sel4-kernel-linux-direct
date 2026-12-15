@@ -1,0 +1,44 @@
+--- a/src/root_main.c	2026-12-13 09:06:53.606029626 -0300
++++ b/src/root_main.c	2026-12-13 09:06:31.898474947 -0300
+@@ -442,6 +442,10 @@
+     t->used = 0; t->state = PR_FREE; t->tcb_cap = 0; t->proc = 0;
+ }
+ 
++/* ff-assert: forward decls for the PT_Map conflict handling below. */
++static struct pageent *find_page(struct proc *p, uint64_t va_page);
++static void vm_demote_large(struct proc *p, int idx, uint64_t start, uint64_t end);
++static int page_map_guest_span(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t span);
+ static int ensure_tables(struct proc *p, uint64_t va)
+ {
+     /* All Map invocations take the PML4 cap as transfer cap (kernel
+@@ -482,7 +486,29 @@
+         uint64_t vaddr = (pml4_idx << 39) | (pdpt_idx << 30) | (pd_idx << 21);
+         word slot; int e = alloc_object_evict(p, 10 /*PT*/, 12, &slot); if (e) return e;
+         word caps[1] = { p->pml4_cap }; word mrs[2] = { vaddr, 0 };
+-        e = invoke(slot, 37 /*PT_Map*/, mrs, 2, caps, 1, out); if (e) { plat_log("[disp] PT_Map err=%d pt=%lu pd=%lu vaddr=%lx va=%lx\n", e, slot, pd_cap, vaddr, va); return -500 - e; }
++        e = invoke(slot, 37 /*PT_Map*/, mrs, 2, caps, 1, out);
++        if (e == 8 /* DeleteFirst: the PD slot is occupied, e.g. by an anonymous LargePage */) {
++            struct pageent *pe = find_page(p, vaddr);
++            if (pe && pe->span > 1) {
++                plat_log("[disp] PT_Map blocked by LargePage pid=%d va=%lx span=%u kind=%u; demoting\n",
++                         p->pid, vaddr, pe->span, pe->kind);
++                vm_demote_large(p, (int)(pe - p->pages), vaddr, vaddr);
++                pe = find_page(p, vaddr);
++                if (pe && pe->span > 1) {
++                    /* the demote could not proceed (window/slot pressure):
++                     * put the LargePage back so the chunk stays usable. */
++                    if (!pe->mapped) page_map_guest_span(p, pe->va, pe->frame_cap, pe->span);
++                    plat_log("[disp] demote failed; LargePage restored pid=%d va=%lx\n", p->pid, vaddr);
++                } else {
++                    /* the demote's own page maps may already have installed the PT */
++                    for (int i = 0; i < p->nptcache; i++)
++                        if (p->ptcache[i].used && p->ptcache[i].key == key_pt) { pt_cap = p->ptcache[i].cap; break; }
++                    if (pt_cap) { delete_cap(slot); e = 0; }
++                    else e = invoke(slot, 37 /*PT_Map*/, mrs, 2, caps, 1, out);
++                }
++            }
++        }
++        if (e) { plat_log("[disp] PT_Map err=%d pt=%lu pd=%lu vaddr=%lx va=%lx\n", e, slot, pd_cap, vaddr, va); return -500 - e; }
+         if (p->nptcache >= MAX_PTCACHE) return -300;
+         p->ptcache[p->nptcache].key = key_pt; p->ptcache[p->nptcache].cap = slot; p->ptcache[p->nptcache].used = 1; p->nptcache++;
+         pt_cap = slot;

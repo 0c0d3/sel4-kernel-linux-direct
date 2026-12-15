@@ -1,0 +1,13 @@
+Punto de interrupción 1 at 0x10d0
+[Depuración de hilo usando libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+
+Breakpoint 1, 0x00007ffff7cdf960 in std::chrono::_V2::steady_clock::now() () from /lib/x86_64-linux-gnu/libstdc++.so.6
+HOST(NO-seL4) libstdc++ base=7ffff7c00000
+GOT[0..2] and clock_gettime slot at load:
+0x7ffff7e76fe8:	0x0000000000275d80	0x00007ffff7fbb170
+0x7ffff7e76ff8:	0x00007ffff7fda210	0x00007ffff7c9d030
+0x7ffff7e77430 <clock_gettime@got.plt>:	0x00007ffff7c9d890
+0x00005555555551e8 in main ()
+after first call:
+0x7ffff7e77430 <clock_gettime@got.plt>:	0x00007ffff78ec750

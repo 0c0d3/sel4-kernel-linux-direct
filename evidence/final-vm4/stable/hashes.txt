@@ -1,0 +1,33 @@
+# ff-stable evidence hashes (lun 14 dic 2026 21:27:34 -03)
+# kernel (pristine, never rebuilt)
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# base patches of this track
+cc2aae0cd27d08691b64b9eba97d6c5daeea2c38037717de535482fa8085eca2  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/gecko/ff-gecko.patch
+df5edf5074b11530d743a22ececa2f202514de6ad5fea8b51af401beca1c2017  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/shmcap/ff-shmcap.patch
+# delivered patch
+1ba330f890ed40e1ff7c8173917a9b8d919f650966b800ab91143b87dcb4df6d  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/stable/ff-stable.patch
+# final ELF (bit-identical from a clean ff-gecko+ff-shmcap copy + ff-stable.patch)
+67d65b0f37f730dfc16cf4716161a5d53ff7a284999677331efcf051f38b6b2d  proj/out/root-task.elf
+# serial logs (gzipped) and durations
+006e0a9205446adc55467cb71f5ffca15f6db9400bc1f39d6885f1f42901c02f  stable-boot-10.log.gz
+6854ec7e041407a263d157ad33fd24ad13ce494b6d0aa265deb7d7863ad864b2  stable-boot-11.log.gz
+d5b291c58ce304df809496e04d08efce28edd53c432560c9fd1e17cfbdf64a67  stable-boot-2.log.gz
+5ccadc635ab59b869ce8b2b48b9b612c12a708ae63a8b81081a16b9142b7650b  stable-boot-3.log.gz
+68013469a95d7034fba8b168d409975ee38236b331d2522fb8c4df356dbcf2fa  stable-boot-4.log.gz
+2c3d650e84cac58e5a43a3bf9dc1c47a98f4434d09905d2dcd8b1a7a59a38dba  stable-boot-5.log.gz
+03ad576f96b8f921516c454d80ca7a27bb3ef8bec4cbc827e5ab29af02bd5b56  stable-boot-6.log.gz
+a63075b39c1a2e7f4b057e1f52f7b77646a49350d790f6ba5573cbbc00ede729  stable-boot-7.log.gz
+fdb52deaa7e730dfa3ed3e5a0ea308ded01e42000b28824d678b035ad950a9d9  stable-boot-8.log.gz
+f34665264b77d544f20b6fe8efb5666873e039153722552534ab97b2ba61bf9d  stable-boot-9.log.gz
+aa444ef8f47eacfdecd643efcca3b8c1e73bfadc8c86a4bcfa2165dd9b2375bd  stable-url-boot-1.log.gz
+012b50957aaa9f3c19699c915833dcfea48054b088fd8d66731ebf8f85edbf14  stable-boot-10.log.time
+5a59ad8a49a4523d8c1713c601682baffe4ad04aa8c0087acbfbc7c7ff55dac5  stable-boot-11.log.time
+a9f4c72b0910f8d4c78477b1f427bf9ab40a0d48bdbf8974de0b52c86e480c29  stable-boot-2.log.time
+a26749a243c9fc88bb6c945ab37de4eaa945f3894a84c41e5c11c2d934fb9b80  stable-boot-3.log.time
+aa25f611efa664fd5f2ee7926e70a4e5efd90ef0a9064627f3dc9be37bb8fbc2  stable-boot-4.log.time
+ee203fa2f3e041b96109415a8937656ee6f1ac3cce3055501b95cf85b410d594  stable-boot-5.log.time
+b213422d90670beff32ae0fb54d15f038e17cbe82b87d27d9b409aa34413c0bb  stable-boot-6.log.time
+138a5d4f97e818671fab47e70f420980a42f5709e6e6bf5efb146189a89321c2  stable-boot-7.log.time
+737e83e34213e3b7eb8b7e2a3b69ddb51412bf81580bec9032ccabaf1035d7d7  stable-boot-8.log.time
+f375b169c2109883f2e86336ce11a29393b3efc0bb257abfed0ef74ea1629614  stable-boot-9.log.time
+dfa787fc180288d158faf67f7b640a0ae1096e98064da4e1a03c20801a317872  stable-url-boot-1.log.time

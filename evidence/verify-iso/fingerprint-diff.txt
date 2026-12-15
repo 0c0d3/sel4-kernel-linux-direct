@@ -1,0 +1,105 @@
+== fingerprint diff: baseline vs modified (A) 2026-12-12T08:17:27-03:00 ==
+commits: all builds from work-src HEAD 6afa59fbcddffdb7029ab5559c10a0cad5caaa74 (6afa59f...), patch applied in tree (staged)
+
+--- sha256 kernel.elf ---
+20abe6ec845885ac0f78bb892ece8576933e186b1e0d0f71144c33e65a88f9d1  /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/kernel.elf
+b79d9d023b862a67b560725170321729fb10814a6838211035d100c0b433c402  /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/kernel.elf
+3400624911cccbc84237071f4c37166ebeb1e4abcc0147fda940f04f0e716edc  /tmp/opencode/sel4-direct/kernel/work-src/build-off/kernel.elf
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+
+--- diff gen_config: A-baseline(build-baseline) -> A-modified(build-virtio) ---
+--- /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h	2026-12-12 08:10:06.673067920 -0300
++++ /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/gen_config/kernel/gen_config.h	2026-12-12 08:11:13.501874757 -0300
+@@ -99,6 +99,7 @@
+ /* disabled: CONFIG_VTX */
+ /* disabled: CONFIG_X86_64_VTX_64BIT_GUESTS */
+ #define CONFIG_IOMMU  1
++#define CONFIG_VIRTIO_CONSOLE_PROBE  1
+ #define CONFIG_MAX_RMRR_ENTRIES  32
+ #define CONFIG_MAX_VPIDS  0
+ #define CONFIG_HUGE_PAGE  1
+
+--- diff gen_config: A-modified(build-virtio) -> A-off(build-off) ---
+--- /tmp/opencode/sel4-direct/kernel/work-src/build-virtio/gen_config/kernel/gen_config.h	2026-12-12 08:11:13.501874757 -0300
++++ /tmp/opencode/sel4-direct/kernel/work-src/build-off/gen_config/kernel/gen_config.h	2026-12-12 08:11:26.684742425 -0300
+@@ -99,7 +99,7 @@
+ /* disabled: CONFIG_VTX */
+ /* disabled: CONFIG_X86_64_VTX_64BIT_GUESTS */
+ #define CONFIG_IOMMU  1
+-#define CONFIG_VIRTIO_CONSOLE_PROBE  1
++/* disabled: CONFIG_VIRTIO_CONSOLE_PROBE */
+ #define CONFIG_MAX_RMRR_ENTRIES  32
+ #define CONFIG_MAX_VPIDS  0
+ #define CONFIG_HUGE_PAGE  1
+
+--- diff gen_config: first-build(prebuilt) -> A-baseline ---
+--- "/home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/config/kernel-gen_config.h"	2026-12-08 12:01:02.934183955 -0300
++++ /tmp/opencode/sel4-direct/kernel/work-src/build-baseline/gen_config/kernel/gen_config.h	2026-12-12 08:10:06.673067920 -0300
+@@ -98,27 +98,28 @@
+ #define CONFIG_CACHE_LN_SZ  64
+ /* disabled: CONFIG_VTX */
+ /* disabled: CONFIG_X86_64_VTX_64BIT_GUESTS */
+-/* disabled: CONFIG_IOMMU */
+-#define CONFIG_MAX_RMRR_ENTRIES  1
++#define CONFIG_IOMMU  1
++#define CONFIG_MAX_RMRR_ENTRIES  32
+ #define CONFIG_MAX_VPIDS  0
+ #define CONFIG_HUGE_PAGE  1
+-/* disabled: CONFIG_SUPPORT_PCID */
++#define CONFIG_SUPPORT_PCID  1
+ #define CONFIG_SYSCALL  1
+ /* disabled: CONFIG_SYSENTER */
+ #define CONFIG_KERNEL_X86_SYSCALL  syscall
+-/* disabled: CONFIG_XSAVE */
+-#define CONFIG_FXSAVE  1
+-#define CONFIG_KERNEL_X86_FPU  FXSAVE
+-/* disabled: CONFIG_XSAVE_XSAVE */
++#define CONFIG_XSAVE  1
++/* disabled: CONFIG_FXSAVE */
++#define CONFIG_KERNEL_X86_FPU  XSAVE
++#define CONFIG_XSAVE_XSAVE  1
+ /* disabled: CONFIG_XSAVE_XSAVES */
+ /* disabled: CONFIG_XSAVE_XSAVEOPT */
+ /* disabled: CONFIG_XSAVE_XSAVEC */
+-#define CONFIG_XSAVE_FEATURE_SET  0
+-#define CONFIG_XSAVE_SIZE  512
+-/* disabled: CONFIG_FSGSBASE_INST */
++#define CONFIG_KERNEL_XSAVE  XSAVE
++#define CONFIG_XSAVE_FEATURE_SET  3
++#define CONFIG_XSAVE_SIZE  576
++#define CONFIG_FSGSBASE_INST  1
+ /* disabled: CONFIG_FSGSBASE_GDT */
+-#define CONFIG_FSGSBASE_MSR  1
+-#define CONFIG_KERNEL_FSGS_BASE  msr
++/* disabled: CONFIG_FSGSBASE_MSR */
++#define CONFIG_KERNEL_FSGS_BASE  inst
+ #define CONFIG_MULTIBOOT_GRAPHICS_MODE_NONE  1
+ /* disabled: CONFIG_MULTIBOOT_GRAPHICS_MODE_TEXT */
+ /* disabled: CONFIG_MULTIBOOT_GRAPHICS_MODE_LINEAR */
+@@ -137,7 +138,7 @@
+ /* disabled: CONFIG_KERNEL_X86_RSB_ON_CONTEXT_SWITCH */
+ #define CONFIG_HAVE_FPU  1
+ #define CONFIG_PADDR_USER_DEVICE_TOP  140737488355328
+-#define CONFIG_ROOT_CNODE_SIZE_BITS  13
++#define CONFIG_ROOT_CNODE_SIZE_BITS  12
+ #define CONFIG_TIMER_TICK_MS  2
+ #define CONFIG_TIME_SLICE  5
+ #define CONFIG_RETYPE_FAN_OUT_LIMIT  256
+@@ -172,7 +173,7 @@
+ /* disabled: CONFIG_KERNEL_FWHOLE_PROGRAM */
+ /* disabled: CONFIG_DANGEROUS_CODE_INJECTION */
+ /* disabled: CONFIG_DEBUG_DISABLE_PREFETCHERS */
+-#define CONFIG_SET_TLS_BASE_SELF  1
++/* disabled: CONFIG_SET_TLS_BASE_SELF */
+ /* disabled: CONFIG_CLZ_32 */
+ /* disabled: CONFIG_CLZ_64 */
+ /* disabled: CONFIG_CTZ_32 */
+
+--- diffstat patch ---
+ include/drivers/virtio-console.h   |  14 +++++
+ src/arch/x86/config.cmake          |   5 ++
+ src/drivers/virtio/config.cmake    |  29 +++++++++++
+ src/drivers/virtio/console_probe.c | 103 +++++++++++++++++++++++++++++++++++++
+ src/plat/pc99/machine/hardware.c   |   5 ++
+ 5 files changed, 156 insertions(+)
+0faa415b0850a3ef23750652059d03d8bdd26c25815b72b536503cc6ef57d5b5  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/patches/kernel-driver/0001-virtio-console-pci-probe-pc99.patch

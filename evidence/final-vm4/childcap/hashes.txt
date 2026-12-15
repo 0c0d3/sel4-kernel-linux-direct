@@ -1,0 +1,25 @@
+kernel  cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+base    ff-marionette.patch 367decb780bb87037dcf5b55c17cfcb3fcd82ea0d872144a5cf392d89bb57398  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/marionette/ff-marionette.patch
+patch   ff-childcap.patch 53d40c2a5b6f1df1b0cf69ad1cf9620496379cbb96798e6a42316c8584dd641c  /tmp/opencode/sel4-direct7/ff-childcap/ff-childcap.patch
+elf     final (boots 5/6/8) cfe40a266f84d54c6b3c321c53ed7fb7391d01f3ae82885c656fb7edf7ef1ee2  /tmp/opencode/sel4-direct7/ff-childcap/proj/out/root-task.elf
+elf     a1af7dd5aeeeaa8888c1ab6ceb87524f68bc0aac6cecace5ff54d90540188f5c  /tmp/opencode/sel4-direct7/ff-childcap/evidence/elfs/boot-1.elf
+elf     67ab0c127ed4a4dc5bcb7b261f8a6ab416f29e75071d0053a1ff284d2cfd9047  /tmp/opencode/sel4-direct7/ff-childcap/evidence/elfs/boot-2.elf
+elf     fee7224b9d5e1016d722fb45b0b2dd1a7bc362abbd8a3d836f01b8001b537628  /tmp/opencode/sel4-direct7/ff-childcap/evidence/elfs/boot-3.elf
+elf     cfe40a266f84d54c6b3c321c53ed7fb7391d01f3ae82885c656fb7edf7ef1ee2  /tmp/opencode/sel4-direct7/ff-childcap/evidence/elfs/boot-5.elf
+elf     0e3b1e145f835e2b3160d4072005baaa67e3ac0a8ead83b8752413388396d9c4  /tmp/opencode/sel4-direct7/ff-childcap/evidence/elfs/boot-7.elf
+log     ac6d07318d6b81e020531388ccf08929bcd3c48fdf5527e63639e925125cf8ef  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-1.log.gz
+log     46ff0875132f09a422b5a37b4777cc2778a44eaf11326a0319894cd6e61d1047  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-2.log.gz
+log     af90f6761db054f212683494070b026081f349852a6f871d43f74d37f318f759  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-3.log.gz
+log     9889efb66d4b8ffd430838d46da3ce9a83aa1a25b001ba004634cf7a2e9cfd66  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-4.log.gz
+log     11105a287ba822462c826edfe1e089fd8f20dd662ad97417e7adeb31346ae328  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-5.log.gz
+log     02e5de45e62ecda5b44a01ddecb21e095780b8c42e1f9905ea0e940023e78fae  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-6.log.gz
+log     da20ecccd77beb38009d8e3181599ee43e43ce9354e4b9d979b541eb2df588bf  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-7.log.gz
+log     8ae76ff7ec48bcce39e19983474926fd17f49f98cf301178670457d9418ed3f3  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-8.log.gz
+time    784421a4898b04b32c27d57a8f32b2eab06440374582f109ceb826521708cce7  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-1.log.time
+time    ab8e44f470162068858f0f4cc4020af1c682e9ddfdea8eba9216900824deb48c  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-2.log.time
+time    f312e1111c3569be03f19f744c3d560af42e9d29614678028a2ca77a9e3e9403  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-3.log.time
+time    d100a38cba989a01cbf2b1917e69842e748bd56f4dc39716c85585dfdb9a7db9  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-4.log.time
+time    a9dacbfb3ab705ea4c81229eddc27e5c7d2f7e10262bc005b715cb98dcd39167  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-5.log.time
+time    39aca2121ea77e670b1c9fc28f635317597702b5f256e89df73578b614f2b104  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-6.log.time
+time    cceb4e49f48db74d9d4137e290c5fd257097b263e506af42a349fe682ffad200  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-7.log.time
+time    7d320b3b43b6c3b198fd0279cc952f061a14d5d2ee4c6760a0e607b925687fb8  /tmp/opencode/sel4-direct7/ff-childcap/evidence/logs/childcap-boot-8.log.time

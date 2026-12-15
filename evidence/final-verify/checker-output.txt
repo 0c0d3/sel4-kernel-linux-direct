@@ -1,0 +1,15 @@
+== checker iso2 (evidence/verify-iso2/check-config.sh) with CMakeCache ==
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+OK(no known disqualifier; proof correspondence still NOT checked)
+exit=0
+== checker iso2 gen_config only ==
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build (not fatal per lab checker)
+OK(no known disqualifier; proof correspondence still NOT checked)
+exit=0
+== checker lab (/tmp/opencode/sel4-lab/verification/scripts/check-verification-config.sh) with CMakeCache ==
+INFO	CONFIG_BINARY_VERIFICATION_BUILD disabled: no C-to-binary proof claim for this build
+OK(no known disqualifier; proof correspondence still NOT checked)
+exit=0
+== checker lab gen_config only ==
+OK(no known disqualifier; proof correspondence still NOT checked)
+exit=0

@@ -1,0 +1,655 @@
+--- a/root_main.c
++++ b/root_main.c
+@@ -450,6 +450,51 @@
+     if (add_page(p, va_page, slot, PG_ZERO)) { delete_cap(slot); return -800; }
+     return page_map_guest(p, va_page, slot);
+ }
++/* ---------- shared frames for memfd MAP_SHARED (wl_shm) ---------- */
++#define MAX_SHARED_FRAMES 1024
++struct shared_frame { int used; int dyn_idx; uint64_t page; uint32_t master_cap; int refs; };
++static struct shared_frame shared_frames[MAX_SHARED_FRAMES];
++
++static uint32_t mint_frame_cap(uint32_t src)
++{
++    word sslot = slot_alloc();
++    if (!sslot) return 0;
++    word caps[1] = { ROOT_CNODE_CAP }; word out[4];
++    word mm[6] = { sslot, 64, src, 64, 15, 0 };
++    int me = invoke(ROOT_CNODE_CAP, 21 /*CNodeMint*/, mm, 6, caps, 1, out);
++    if (me) { delete_cap(sslot); return 0; }
++    return (uint32_t)sslot;
++}
++int vm_map_shared_page(struct proc *p, uint64_t va_page, int dyn_idx, uint64_t file_off)
++{
++    va_page &= PAGE_MASK;
++    uint64_t page = file_off & PAGE_MASK;
++    struct pageent *e = find_page(p, va_page);
++    if (e) return e->mapped ? 0 : page_map_guest(p, va_page, e->frame_cap);
++    int si = -1;
++    for (int i = 0; i < MAX_SHARED_FRAMES; i++)
++        if (shared_frames[i].used && shared_frames[i].dyn_idx == dyn_idx && shared_frames[i].page == page) { si = i; break; }
++    if (si < 0) {
++        for (int i = 0; i < MAX_SHARED_FRAMES; i++) if (!shared_frames[i].used) { si = i; break; }
++        if (si < 0) return -1;
++        word slot; int er = alloc_object(8 /*Page*/, 12, &slot); if (er) return er;
++        int _was; er = win_begin(p, 0, slot, &_was);
++        if (er) { delete_cap(slot); return er; }
++        memset((void *)(uintptr_t)WINDOW_VA, 0, 4096);
++        win_end(p, 0, slot, _was);
++        shared_frames[si].used = 1; shared_frames[si].dyn_idx = dyn_idx;
++        shared_frames[si].page = page; shared_frames[si].master_cap = slot; shared_frames[si].refs = 0;
++    }
++    uint32_t mc = mint_frame_cap(shared_frames[si].master_cap);
++    if (!mc) return -1;
++    if (add_page(p, va_page, mc, PG_SHARED)) { delete_cap(mc); return -1; }
++    struct pageent *ne = find_page(p, va_page);
++    if (ne) ne->shared_id = (uint32_t)(si + 1);
++    shared_frames[si].refs++;
++    int er = page_map_guest(p, va_page, mc);
++    if (er) plat_log("[disp] shared page map err=%d va=%lx dyn=%d off=%lx\n", er, va_page, dyn_idx, page);
++    return er;
++}
+ int vm_unmap_page(struct proc *p, uint64_t va_page)
+ {
+     va_page &= PAGE_MASK;
+@@ -457,6 +502,12 @@
+     if (!e) return 0;
+     uint32_t frame_cap = e->frame_cap;
+     if (e->mapped) { word out[4]; invoke(frame_cap, 40, 0, 0, 0, 0, out); }
++    if (e->kind == PG_SHARED) {
++        int si = (int)e->shared_id - 1;
++        if (si >= 0 && si < MAX_SHARED_FRAMES && shared_frames[si].used) {
++            if (--shared_frames[si].refs <= 0) { delete_cap(shared_frames[si].master_cap); shared_frames[si].used = 0; }
++        }
++    }
+     /* remove from registry (swap last) */
+     int idx = (int)(e - p->pages);
+     p->pages[idx] = p->pages[p->npages - 1]; p->npages--;
+@@ -966,6 +1017,18 @@
+         struct pageent *pe = &parent->pages[i];
+         if (pe->kind == PG_IPC) continue;
+         uint64_t va = pe->va;
++        if (pe->kind == PG_SHARED) {
++            uint32_t mc = mint_frame_cap(pe->frame_cap);
++            if (!mc) return -12;
++            if (add_page(child, va, mc, PG_SHARED)) { delete_cap(mc); return -12; }
++            struct pageent *ce = find_page(child, va);
++            if (ce) ce->shared_id = pe->shared_id;
++            int si = (int)pe->shared_id - 1;
++            if (si >= 0 && si < MAX_SHARED_FRAMES && shared_frames[si].used) shared_frames[si].refs++;
++            int er = page_map_guest(child, va, mc);
++            if (er) { LOG("[disp] fork shared map child err=%d va=%lx\n", er, va); return -12; }
++            continue;
++        }
+         word slot; e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
+         { int _w1; if (win_begin(parent, va, pe->frame_cap, &_w1)) { delete_cap(slot); return -12; }
+         memcpy(bounce, (void *)(uintptr_t)WINDOW_VA, 4096);
+--- a/syscall_core.c
++++ b/syscall_core.c
+@@ -534,6 +534,12 @@
+ 
+ {
+ 
++    /* shared memfd: pages live in the shared-frame registry (root_main.c),
++
++       the dyn data buffer is only allocated if someone write()s */
++
++    if (d->shared) { d->len = (uint32_t)newlen; return 0; }
++
+     if (newlen > d->len) {
+ 
+         if (dyn_ensure_cap(d, newlen)) return -ERR_NOSPC;
+@@ -558,6 +564,112 @@
+ 
+ static struct { int used; int fds[32]; uint32_t events[32]; uint64_t datas[32]; int n; } epolls[16];
+ 
++/* ---------- AF_UNIX sockets (Track G: Wayland transport) ----------
++ * Stream sockets over an in-dispatcher ring buffer.  The guest end and the
++ * other end are both guest processes (compositor + client) in this track.
++ * SCM_RIGHTS fd passing is supported for wl_shm pools (memfd).  Reads on an
++ * empty socket return EAGAIN instead of blocking: the dispatcher is the
++ * single seL4 root thread, so blocking inside a syscall would deadlock the
++ * other guest process (documented in the track RESULT). */
++#define MAX_SOCKS 64
++#define SOCK_BUF 65536
++#define MAX_SOCK_CONN 8
++#define MAX_ANC 16
++#define AF_UNIX_ 1
++#define SOCK_STREAM_ 1
++#define SCM_RIGHTS_ 1
++#define SOL_SOCKET_ 1
++#define ERR_AFNOSUPPORT 97
++#define ERR_CONNREFUSED 111
++
++struct sockanc { uint32_t kind; const struct ramnode *node; struct dynnode *dyn; uint64_t pos; uint32_t flags; };
++struct sockobj {
++    int used;
++    int listening;
++    int peer;                  /* index of the other end, -1 = none */
++    int bound;
++    char path[108];
++    unsigned char buf[SOCK_BUF];
++    uint32_t rpos, wpos, count;
++    int conn_q[MAX_SOCK_CONN]; /* pending server ends for accept() */
++    int nconn;
++    int closed;                /* this end shut down for writing */
++    int peer_closed;
++    struct sockanc anc[MAX_ANC];
++    int anc_head, anc_tail;
++    int refs;                  /* openfile references (1 while queued/accepted) */
++};
++static struct sockobj socks[MAX_SOCKS];
++
++static struct sockobj *sock_get(int id)
++{
++    return (id >= 0 && id < MAX_SOCKS && socks[id].used) ? &socks[id] : 0;
++}
++static int sock_alloc(void)
++{
++    for (int i = 0; i < MAX_SOCKS; i++) if (!socks[i].used) {
++        xs_memset(&socks[i], 0, sizeof(socks[i]));
++        socks[i].used = 1; socks[i].peer = -1; socks[i].refs = 1;
++        return i;
++    }
++    return -1;
++}
++static void sock_unref(int id)
++{
++    struct sockobj *s = sock_get(id);
++    if (!s) return;
++    if (--s->refs > 0) return;
++    if (s->peer >= 0) { struct sockobj *q = sock_get(s->peer); if (q && q->peer == id) { q->peer = -1; q->peer_closed = 1; } }
++    if (s->listening) for (int i = 0; i < s->nconn; i++) sock_unref(s->conn_q[i]);
++    s->used = 0;
++}
++static int sock_write_data(struct sockobj *s, const unsigned char *buf, uint64_t len)
++{
++    if (s->closed) return -ERR_PIPE;
++    struct sockobj *q = sock_get(s->peer);
++    if (!q || q->closed) return -ERR_PIPE;
++    uint64_t space = SOCK_BUF - q->count;
++    if (space == 0) return -ERR_AGAIN;
++    uint64_t n = len < space ? len : space;
++    for (uint64_t i = 0; i < n; i++) { q->buf[q->wpos] = buf[i]; q->wpos = (q->wpos + 1) % SOCK_BUF; }
++    q->count += (uint32_t)n;
++    return (int)n;
++}
++static int sock_read_data(struct sockobj *s, unsigned char *buf, uint64_t len)
++{
++    if (s->count == 0) {
++        if (s->peer_closed || s->peer < 0) return 0;
++        return -ERR_AGAIN;
++    }
++    uint64_t n = len < s->count ? len : s->count;
++    for (uint64_t i = 0; i < n; i++) { buf[i] = s->buf[s->rpos]; s->rpos = (s->rpos + 1) % SOCK_BUF; }
++    s->count -= (uint32_t)n;
++    return (int)n;
++}
++static int sock_push_anc(struct sockobj *s, struct openfile *of)
++{
++    int nt = (s->anc_tail + 1) % MAX_ANC;
++    if (nt == s->anc_head) return -ERR_NOSPC; /* queue full */
++    s->anc[s->anc_tail].kind = of->kind;
++    s->anc[s->anc_tail].node = of->node;
++    s->anc[s->anc_tail].dyn = of->dyn;
++    s->anc[s->anc_tail].pos = of->pos;
++    s->anc[s->anc_tail].flags = of->flags;
++    s->anc_tail = nt;
++    return 0;
++}
++static int sock_pop_anc(struct sockobj *s, struct openfile *of)
++{
++    if (s->anc_head == s->anc_tail) return 0;
++    of->kind = s->anc[s->anc_head].kind;
++    of->node = s->anc[s->anc_head].node;
++    of->dyn = s->anc[s->anc_head].dyn;
++    of->pos = s->anc[s->anc_head].pos;
++    of->flags = s->anc[s->anc_head].flags;
++    s->anc_head = (s->anc_head + 1) % MAX_ANC;
++    return 1;
++}
++
+ static struct openfile *of_alloc(void)
+ 
+ {
+@@ -588,6 +700,8 @@
+ 
+     if (of->kind == FD_PIPE_W && of->pipe_id < MAX_PIPES) { if (pipes[of->pipe_id].writers > 0) pipes[of->pipe_id].writers--; }
+ 
++    if (of->kind == FD_SOCK) sock_unref((int)of->pipe_id);
++
+     xs_memset(of, 0, sizeof(*of));
+ 
+ }
+@@ -836,6 +950,20 @@
+ 
+     case FD_FB: return 0; /* fb is mmap-only; read() acts as EOF */
+ 
++    case FD_SOCK: {
++
++        struct sockobj *so = sock_get((int)of->pipe_id);
++
++        if (!so) { *err_out = -ERR_BADF; return -1; }
++
++        int sn = sock_read_data(so, buf, len);
++
++        if (sn < 0) { *err_out = sn; return -1; }
++
++        return sn;
++
++    }
++
+     case FD_REG: {
+ 
+         const unsigned char *data = node_data_of(of->node, of->dyn);
+@@ -904,6 +1032,20 @@
+ 
+     case FD_FB: return (int)len; /* discard: guest draws via mmap + pan ioctl */
+ 
++    case FD_SOCK: {
++
++        struct sockobj *so = sock_get((int)of->pipe_id);
++
++        if (!so) { *err_out = -ERR_BADF; return -1; }
++
++        int sn = sock_write_data(so, buf, len);
++
++        if (sn < 0) { *err_out = sn; return -1; }
++
++        return sn;
++
++    }
++
+     case FD_REG: {
+ 
+         if (!of->dyn) { *err_out = -ERR_ACCES; return -1; }
+@@ -1077,6 +1219,7 @@
+     else if (of && of->kind == FD_FB) { type = 0x2000; mode_perm = 0x666; ino = 5003; rdev = (29ULL << 8) | 0; }
+ 
+     else if (of && (of->kind == FD_PIPE_R || of->kind == FD_PIPE_W)) { type = 0x1000; mode_perm = 0x600; ino = 6000 + of->pipe_id; }
++    else if (of && of->kind == FD_SOCK) { type = 0xc000; mode_perm = 0x1ff; ino = 7000 + of->pipe_id; }
+ 
+     else if (of && of->kind == FD_DIR) { type = 0x4000; mode_perm = 0x1ed; size = 4096; }
+ 
+@@ -1459,6 +1602,7 @@
+                 else if (of->kind == FD_REG || of->kind == FD_DIR) rev = ev & (1 | 4);
+ 
+                 else if (of->kind == FD_PIPE_R) { struct pipeobj *pp = &pipes[of->pipe_id]; if (pp->count) rev |= 1; if (pp->writers == 0) rev |= 0x10; }
++                else if (of->kind == FD_SOCK) { struct sockobj *so = sock_get((int)of->pipe_id); if (so) { if ((ev & 1) && (so->count > 0 || so->peer_closed || (so->listening && so->nconn > 0))) rev |= 1; if (ev & 4) rev |= 4; if (so->peer_closed && so->count == 0) rev |= 0x10; } }
+ 
+                 else if (of->kind == FD_PIPE_W) { struct pipeobj *pp = &pipes[of->pipe_id]; if (pp->readers == 0) rev |= 8; else rev |= 4; }
+ 
+@@ -1645,6 +1789,22 @@
+ 
+         if (!of || of->kind != FD_REG) return -ERR_NODEV;
+ 
++        if (of->dyn && of->dyn->shared) {
++
++            int dyn_idx = (int)(of->dyn - dyn_nodes);
++
++            for (uint64_t va = use; va < use + plen; va += 4096) {
++
++                int err = vm_map_shared_page(p, va, dyn_idx, off + (va - use));
++
++                if (err) return -ERR_NOMEM;
++
++            }
++
++            return (long)use;
++
++        }
++
+         const unsigned char *data = node_data_of(of->node, of->dyn);
+ 
+         uint64_t total = node_len_of(of->node, of->dyn);
+@@ -1888,6 +2048,7 @@
+             else if (of->kind == FD_REG) { uint64_t total = node_len_of(of->node, of->dyn); v = (int)(total > of->pos ? total - of->pos : 0); }
+ 
+             else if (of->kind == FD_PIPE_R) v = (int)pipes[of->pipe_id].count;
++            else if (of->kind == FD_SOCK) { struct sockobj *so = sock_get((int)of->pipe_id); if (so) v = (int)so->count; }
+ 
+             if (gmem_write(p, a3, &v, 4) < 0) return -ERR_FAULT;
+ 
+@@ -2096,6 +2257,7 @@
+                     else if (of->kind == FD_REG || of->kind == FD_DEVNULL || of->kind == FD_DEVZERO || of->kind == FD_DIR) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; }
+ 
+                     else if (of->kind == FD_PIPE_R && (pipes[of->pipe_id].count || pipes[of->pipe_id].writers == 0)) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; }
++                    else if (of->kind == FD_SOCK) { struct sockobj *so = sock_get((int)of->pipe_id); if (so && (so->count > 0 || so->peer_closed || (so->listening && so->nconn > 0))) { rout[fd >> 3] |= (unsigned char)(1u << (fd & 7)); ready++; } }
+ 
+                 }
+ 
+@@ -2341,6 +2503,266 @@
+ 
+     }
+ 
++    case 41: { /* socket(AF_UNIX) */
++        if ((int)a1 != AF_UNIX_) return -ERR_AFNOSUPPORT;
++        int stype = (int)a2 & 0xf;
++        if (stype != SOCK_STREAM_) return -ERR_INVAL;
++        int sid = sock_alloc();
++        if (sid < 0) return -ERR_NFILE;
++        struct openfile *of = of_alloc();
++        if (!of) { socks[sid].used = 0; return -ERR_NFILE; }
++        of->kind = FD_SOCK; of->pipe_id = (uint32_t)sid; of->flags = 2 /*O_RDWR*/;
++        if ((int)a2 & 0x800 /*SOCK_NONBLOCK*/) of->flags |= O_NONBLOCK;
++        int fd = fd_install(p, of, ((int)a2 & 0x80000 /*SOCK_CLOEXEC*/) != 0);
++        if (fd < 0) { of_release(of); return -ERR_NFILE; }
++        return fd;
++    }
++    case 42: { /* connect(fd, sockaddr_un, len) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        char path[108]; xs_memset(path, 0, sizeof(path));
++        if (a2 && a3 > 2) {
++            unsigned char sa[110];
++            uint64_t ln = a3 < sizeof(sa) ? a3 : sizeof(sa);
++            if (gmem_read(p, a2, sa, ln) < 0) return -ERR_FAULT;
++            for (uint64_t i = 2; i < ln && i - 2 < sizeof(path) - 1; i++) path[i - 2] = (char)sa[i];
++            path[sizeof(path) - 1] = 0;
++        }
++        int lsid = -1;
++        for (int i = 0; i < MAX_SOCKS; i++)
++            if (socks[i].used && socks[i].listening && socks[i].bound && xs_strcmp(socks[i].path, path) == 0) { lsid = i; break; }
++        if (lsid < 0) return -ERR_CONNREFUSED;
++        if (socks[lsid].nconn >= MAX_SOCK_CONN) return -ERR_AGAIN;
++        int cid = (int)(s - socks);
++        int srv = sock_alloc();
++        if (srv < 0) return -ERR_NFILE;
++        s->peer = srv; socks[srv].peer = cid;
++        socks[lsid].conn_q[socks[lsid].nconn++] = srv;
++        return 0;
++    }
++    case 43: case 288: { /* accept / accept4 */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s || !s->listening) return -ERR_INVAL;
++        if (s->nconn == 0) return -ERR_AGAIN;
++        int sid = s->conn_q[0];
++        for (int i = 0; i + 1 < s->nconn; i++) s->conn_q[i] = s->conn_q[i + 1];
++        s->nconn--;
++        struct openfile *nf = of_alloc();
++        if (!nf) return -ERR_NFILE;
++        nf->kind = FD_SOCK; nf->pipe_id = (uint32_t)sid; nf->flags = 2;
++        int flags = (nr == 288) ? (int)a4 : 0;
++        if (flags & 0x800) nf->flags |= O_NONBLOCK;
++        int fd = fd_install(p, nf, (flags & 0x80000) != 0);
++        if (fd < 0) { of_release(nf); return -ERR_NFILE; }
++        if (a2 && a3) {
++            unsigned char sa[110]; xs_memset(sa, 0, sizeof(sa));
++            sa[0] = AF_UNIX_; sa[1] = 0;
++            uint64_t pl = xs_strlen(s->path); if (pl > sizeof(sa) - 3) pl = sizeof(sa) - 3;
++            xs_memcpy(sa + 2, s->path, pl);
++            uint32_t alen = 0; gmem_read(p, a3, &alen, 4);
++            uint64_t wr = (uint64_t)(2 + pl + 1); if (alen && wr > alen) wr = alen;
++            gmem_write(p, a2, sa, wr);
++            alen = (uint32_t)(2 + pl + 1); gmem_write(p, a3, &alen, 4);
++        }
++        return fd;
++    }
++    case 44: { /* sendto(fd, buf, len, flags, addr, addrlen) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        uint64_t done = 0;
++        while (done < a3) {
++            uint64_t chunk = a3 - done; if (chunk > sizeof(bounce)) chunk = sizeof(bounce);
++            if (gmem_read(p, a2 + done, bounce, chunk) < 0) return done ? (long)done : -ERR_FAULT;
++            int n = sock_write_data(s, bounce, chunk);
++            if (n < 0) return done ? (long)done : n;
++            done += (uint64_t)n;
++            if ((uint64_t)n < chunk) break;
++        }
++        return (long)done;
++    }
++    case 45: { /* recvfrom(fd, buf, len, flags, addr, addrlen) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        if (a2 && a3) {
++            uint64_t chunk = a3 > sizeof(bounce) ? sizeof(bounce) : a3;
++            int n = sock_read_data(s, bounce, chunk);
++            if (n < 0) return n;
++            if (n > 0 && gmem_write(p, a2, bounce, (uint64_t)n) < 0) return -ERR_FAULT;
++            if (a5 && a6) { unsigned char sa[110]; xs_memset(sa, 0, sizeof(sa)); sa[0] = AF_UNIX_; uint32_t z = 2; gmem_write(p, a5, sa, z); gmem_write(p, a6, &z, 4); }
++            return n;
++        }
++        return 0;
++    }
++    case 46: { /* sendmsg(fd, msghdr, flags) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        unsigned char mh[56];
++        if (!a2 || gmem_read(p, a2, mh, sizeof(mh)) < 0) return -ERR_FAULT;
++        uint64_t iov = *(uint64_t *)(mh + 16), iovlen = *(uint64_t *)(mh + 24);
++        uint64_t ctl = *(uint64_t *)(mh + 32), ctllen = *(uint64_t *)(mh + 40);
++        uint64_t gathered = 0;
++        for (uint64_t i = 0; i < iovlen && i < 16; i++) {
++            unsigned char iv[16]; if (gmem_read(p, iov + i * 16, iv, 16) < 0) return -ERR_FAULT;
++            uint64_t base = *(uint64_t *)iv, ln = *(uint64_t *)(iv + 8);
++            while (ln && gathered < sizeof(bounce)) {
++                uint64_t chunk = ln; if (chunk > sizeof(bounce) - gathered) chunk = sizeof(bounce) - gathered;
++                if (gmem_read(p, base, bounce + gathered, chunk) < 0) return -ERR_FAULT;
++                gathered += chunk; base += chunk; ln -= chunk;
++            }
++        }
++        int n = gathered ? sock_write_data(s, bounce, gathered) : 0;
++        if (n < 0) return n;
++        /* ancillary SCM_RIGHTS */
++        uint64_t off = 0;
++        while (ctl && off + 16 <= ctllen) {
++            unsigned char ch[16]; if (gmem_read(p, ctl + off, ch, 16) < 0) break;
++            uint64_t clen = *(uint64_t *)ch; int clevel = *(int *)(ch + 8), ctype = *(int *)(ch + 12);
++            if (clen < 16 || off + clen > ctllen) break;
++            if (clevel == SOL_SOCKET_ && ctype == SCM_RIGHTS_) {
++                uint64_t nfd = (clen - 16) / 4;
++                struct sockobj *q = sock_get(s->peer);
++                for (uint64_t i = 0; i < nfd; i++) {
++                    int gfd = 0; if (gmem_read(p, ctl + off + 16 + i * 4, &gfd, 4) < 0) break;
++                    struct openfile *f2 = fd_get(p, gfd);
++                    if (f2 && q) sock_push_anc(q, f2);
++                }
++            }
++            off += (clen + 7) & ~7ULL;
++        }
++        return n;
++    }
++    case 47: { /* recvmsg(fd, msghdr, flags) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        unsigned char mh[56];
++        if (!a2 || gmem_read(p, a2, mh, sizeof(mh)) < 0) return -ERR_FAULT;
++        uint64_t iov = *(uint64_t *)(mh + 16), iovlen = *(uint64_t *)(mh + 24);
++        uint64_t ctl = *(uint64_t *)(mh + 32), ctllen = *(uint64_t *)(mh + 40);
++        uint64_t iovtotal = 0;
++        for (uint64_t i = 0; i < iovlen && i < 16; i++) {
++            unsigned char iv[16]; if (gmem_read(p, iov + i * 16, iv, 16) < 0) return -ERR_FAULT;
++            iovtotal += *(uint64_t *)(iv + 8);
++        }
++        if (iovtotal > sizeof(bounce)) iovtotal = sizeof(bounce);
++        int n = sock_read_data(s, bounce, iovtotal ? iovtotal : 1);
++        if (n < 0) return n;
++        uint64_t done = 0;
++        for (uint64_t i = 0; i < iovlen && done < (uint64_t)n; i++) {
++            unsigned char iv[16]; if (gmem_read(p, iov + i * 16, iv, 16) < 0) return -ERR_FAULT;
++            uint64_t base = *(uint64_t *)iv, ln = *(uint64_t *)(iv + 8);
++            uint64_t chunk = (uint64_t)n - done; if (chunk > ln) chunk = ln;
++            if (chunk && gmem_write(p, base, bounce + done, chunk) < 0) return -ERR_FAULT;
++            done += chunk;
++        }
++        /* ancillary: deliver queued fds as SCM_RIGHTS */
++        if (ctl && ctllen >= 20 && s->anc_head != s->anc_tail) {
++            int nfd = 0; int fds[8];
++            while (nfd < 8 && s->anc_head != s->anc_tail && 16 + (nfd + 1) * 4 <= ctllen) {
++                struct openfile *nf = of_alloc();
++                if (!nf) break;
++                if (!sock_pop_anc(s, nf)) { of_release(nf); break; }
++                int fd = fd_install(p, nf, 0);
++                if (fd < 0) { of_release(nf); break; }
++                fds[nfd++] = fd;
++            }
++            if (nfd) {
++                unsigned char ch[16]; uint64_t clen = 16 + (uint64_t)nfd * 4;
++                xs_memcpy(ch, &clen, 8);
++                int lv = SOL_SOCKET_, ty = SCM_RIGHTS_;
++                xs_memcpy(ch + 8, &lv, 4); xs_memcpy(ch + 12, &ty, 4);
++                gmem_write(p, ctl, ch, 16);
++                gmem_write(p, ctl + 16, fds, (uint64_t)nfd * 4);
++                uint64_t used = clen; gmem_write(p, a2 + 40, &used, 8);
++            }
++        }
++        int zero = 0; gmem_write(p, a2 + 48, &zero, 4);
++        return n;
++    }
++    case 48: { /* shutdown */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        if ((int)a2 == 1 || (int)a2 == 2) s->closed = 1;
++        return 0;
++    }
++    case 49: { /* bind(fd, sockaddr_un, len) */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        unsigned char sa[110]; xs_memset(sa, 0, sizeof(sa));
++        uint64_t ln = a3 < sizeof(sa) ? a3 : sizeof(sa);
++        if (!a2 || gmem_read(p, a2, sa, ln) < 0) return -ERR_FAULT;
++        if (*(uint16_t *)sa != AF_UNIX_) return -ERR_INVAL;
++        uint64_t pl = ln > 2 ? ln - 2 : 0; if (pl > sizeof(s->path) - 1) pl = sizeof(s->path) - 1;
++        xs_memcpy(s->path, sa + 2, pl); s->path[pl] = 0; s->bound = 1;
++        return 0;
++    }
++    case 50: { /* listen */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        s->listening = 1;
++        return 0;
++    }
++    case 51: case 52: { /* getsockname / getpeername */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        struct sockobj *s = sock_get((int)of->pipe_id);
++        if (!s) return -ERR_BADF;
++        if (a2 && a3) {
++            unsigned char sa[110]; xs_memset(sa, 0, sizeof(sa));
++            sa[0] = AF_UNIX_;
++            uint64_t pl = xs_strlen(s->path); if (pl > sizeof(sa) - 3) pl = sizeof(sa) - 3;
++            xs_memcpy(sa + 2, s->path, pl);
++            uint32_t alen = 0; gmem_read(p, a3, &alen, 4);
++            uint64_t wr = 2 + pl + 1; if (alen && wr > alen) wr = alen;
++            gmem_write(p, a2, sa, wr);
++            alen = (uint32_t)(2 + pl + 1); gmem_write(p, a3, &alen, 4);
++        }
++        return 0;
++    }
++    case 53: { /* socketpair(AF_UNIX, SOCK_STREAM, 0, sv) */
++        if ((int)a1 != AF_UNIX_) return -ERR_AFNOSUPPORT;
++        int a = sock_alloc(), b = sock_alloc();
++        if (a < 0 || b < 0) { if (a >= 0) socks[a].used = 0; if (b >= 0) socks[b].used = 0; return -ERR_NFILE; }
++        socks[a].peer = b; socks[b].peer = a;
++        struct openfile *fa = of_alloc(), *fb = of_alloc();
++        if (!fa || !fb) return -ERR_NFILE;
++        fa->kind = FD_SOCK; fa->pipe_id = (uint32_t)a; fa->flags = 2;
++        fb->kind = FD_SOCK; fb->pipe_id = (uint32_t)b; fb->flags = 2;
++        int fda = fd_install(p, fa, 0), fdb = fd_install(p, fb, 0);
++        if (fda < 0 || fdb < 0) return -ERR_NFILE;
++        int sv[2] = { fda, fdb };
++        if (gmem_write(p, a4, sv, 8) < 0) return -ERR_FAULT;
++        return 0;
++    }
++    case 54: { /* setsockopt: accept everything */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        return 0;
++    }
++    case 55: { /* getsockopt: report defaults */
++        struct openfile *of = fd_get(p, (int)a1);
++        if (!of || of->kind != FD_SOCK) return -ERR_BADF;
++        if (a4) { int v = 65536; uint32_t ln = 4; gmem_write(p, a4, &v, 4); if (a5) gmem_write(p, a5, &ln, 4); }
++        return 0;
++    }
++
+     case 56: case 57: case 58: { /* clone/fork/vfork */
+ 
+         uint64_t flags = a1, stack = 0, ptid = 0, ctid = 0;
+@@ -3644,6 +4066,7 @@
+                 else if (f->kind == FD_REG || f->kind == FD_DIR || f->kind == FD_DEVNULL || f->kind == FD_DEVZERO) ready = 1;
+ 
+                 else if (f->kind == FD_PIPE_R) ready = pipes[f->pipe_id].count > 0 || pipes[f->pipe_id].writers == 0;
++                else if (f->kind == FD_SOCK) { struct sockobj *so = sock_get((int)f->pipe_id); ready = so && (so->count > 0 || so->peer_closed || (so->listening && so->nconn > 0)); }
+ 
+                 else if (f->kind == FD_PIPE_W) ready = 1;
+ 
+@@ -3949,6 +4372,8 @@
+ 
+         of->kind = FD_REG; of->dyn = &dyn_nodes[idx]; of->flags = 2 /*O_RDWR*/;
+ 
++        dyn_nodes[idx].shared = 1; /* MAP_SHARED pages across processes (wl_shm pools) */
++
+         return fd_install(p, of, (a2 & 1) != 0);
+ 
+     }
+--- a/syscall_core.h
++++ b/syscall_core.h
+@@ -23,7 +23,8 @@
+ enum node_type { NODE_DIR = 0, NODE_FILE = 1, NODE_SYMLINK = 2, NODE_DEV = 3 };
+ enum fd_kind { FD_NONE = 0, FD_REG, FD_DIR, FD_SYMLINK, FD_SERIAL_IN, FD_SERIAL_OUT,
+                FD_DEVNULL, FD_DEVZERO, FD_PIPE_R, FD_PIPE_W, FD_EPOLL, FD_TMPFILE,
+-               FD_FB }; /* W3: /dev/fb0 backed by the userspace gfx driver */
++               FD_FB,   /* W3: /dev/fb0 backed by the userspace gfx driver */
++               FD_SOCK };
+ 
+ struct ramnode {
+     const char *path;          /* absolute without leading '/', "" = root */
+@@ -46,6 +47,7 @@
+     uint32_t maj, minor, mode;
+     uint64_t ino;
+     int used;
++    int shared;   /* memfd: pages mapped MAP_SHARED across processes */
+ };
+ 
+ #define MAX_OPENFILES 256
+@@ -81,8 +83,9 @@
+     uint32_t frame_cap; /* root CSpace slot of frame */
+     uint32_t kind;      /* PG_* below */
+     uint32_t mapped;    /* currently mapped in guest vspace */
++    uint32_t shared_id; /* PG_SHARED: shared-frame registry index + 1 */
+ };
+-enum { PG_FREE = 0, PG_ELF = 1, PG_STACK = 2, PG_HEAP = 3, PG_MMAP = 4, PG_IPC = 5, PG_ZERO = 6 };
++enum { PG_FREE = 0, PG_ELF = 1, PG_STACK = 2, PG_HEAP = 3, PG_MMAP = 4, PG_IPC = 5, PG_ZERO = 6, PG_SHARED = 7 };
+ 
+ #define MAX_PTCACHE 256
+ struct ptcache {
+@@ -150,6 +153,7 @@
+ uint64_t gmem_read_str(struct proc *p, uint64_t addr, char *buf, uint64_t maxlen); /* len or (uint64_t)-1 */
+ int  vm_map_zero_page(struct proc *p, uint64_t va_page);
+ int  vm_map_page_at(struct proc *p, uint64_t va_page);              /* alloc zero frame, map */
++int  vm_map_shared_page(struct proc *p, uint64_t va_page, int dyn_idx, uint64_t file_off); /* memfd MAP_SHARED */
+ int  vm_unmap_page(struct proc *p, uint64_t va_page);
+ int  vm_page_exists(struct proc *p, uint64_t va_page);
+ int  vm_copy_page(struct proc *dst, uint64_t dva, struct proc *src, uint64_t sva); /* alloc+copy */
+--- a/gen_ramfs.py
++++ b/gen_ramfs.py
+@@ -76,7 +76,8 @@
+     ("bin/uname", "bin/uname", 0o755),
+     ("bin/busybox", "bin/busybox", 0o755),
+     ("bin/minish", "bin/minish", 0o755),
+-    ("bin/gfx-app", "bin/gfx-app", 0o755),  # W3 payload (optional at B1 stage)
++    ("bin/wl-compositor", "bin/wl-compositor", 0o755),  # Track G payloads
++    ("bin/wl-demo", "bin/wl-demo", 0o755),
+     ("etc/os-release", "etc/os-release", 0o644),
+     ("etc/hostname", "etc/hostname", 0o644),
+     ("README.txt", "README.txt", 0o644),

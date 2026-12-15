@@ -1,0 +1,30 @@
+# Verification of docs/BUG-HUNT-REPORT.md fixes - 2026-12-15T12:34:36Z
+
+## duplicate files still identical
+abbe64adac0d455fd02409480294bb50a8223a351a22362e2c171eb7e66b7b73  src/network-tls/src/net/dns_min.c
+abbe64adac0d455fd02409480294bb50a8223a351a22362e2c171eb7e66b7b73  src/fusion-image/src/f5/dns_min.c
+abbe64adac0d455fd02409480294bb50a8223a351a22362e2c171eb7e66b7b73  src/fusion-image-tls/src/f5/dns_min.c
+30154050802d23e2cf3dbffaa61ca7318844054539feac7dca777ee5554a2be7  src/network-tls/src/net/tcpip_min.c
+30154050802d23e2cf3dbffaa61ca7318844054539feac7dca777ee5554a2be7  src/fusion-image/src/f5/tcpip_min.c
+30154050802d23e2cf3dbffaa61ca7318844054539feac7dca777ee5554a2be7  src/fusion-image-tls/src/f5/tcpip_min.c
+7a64be550280d374cb0b4fccf2669e3e9b917a8c20ef2b7a9bb11c11a42a4056  src/dynamic-loader/dynamic_loader.c
+7a64be550280d374cb0b4fccf2669e3e9b917a8c20ef2b7a9bb11c11a42a4056  src/fusion-image/src/dynamic_loader.c
+7a64be550280d374cb0b4fccf2669e3e9b917a8c20ef2b7a9bb11c11a42a4056  src/fusion-image-tls/src/dynamic_loader.c
+7a64be550280d374cb0b4fccf2669e3e9b917a8c20ef2b7a9bb11c11a42a4056  src/dynamic-loader/seL4-integration/src/dynamic_loader.c
+
+## gcc -fsyntax-only
+PASS src/personality-dispatcher/syscall_core.c
+FAIL(-Werror) src/ubuntu-ui/wayland-compositor/dispatcher/syscall_core.c: src/ubuntu-ui/wayland-compositor/dispatcher/syscall_core.c:2674:80: error: comparison of integer expressions of different signedness: ‘int’ and ‘uint64_t’ {aka ‘long unsigned int’} [-Werror=sign-compare]
+  PASS without -Werror (pre-existing warning only)
+PASS src/graphics-app/seL4-integration/dispatcher/syscall_core.c
+PASS src/dynamic-loader/seL4-integration/src/syscall_core.c
+PASS src/fusion-image/src/syscall_core.c
+PASS src/fusion-image-tls/src/syscall_core.c
+PASS dns_min.c
+PASS tcpip_min.c
+PASS dynamic_loader.c (exit 0; 6 pre-existing -Wmisleading-indentation warnings)
+
+## childcap untouched
+newest childcap mtime: 2026-12-15 09:22:44.8598435450 evidence/final-vm4/childcap/RESULT.md
+first edit of this fix round: 2026-12-15 09:25:42 src/network-tls/src/net/dns_min.c
+=> every childcap file predates this fix round (owned by the ff-childcap agent).

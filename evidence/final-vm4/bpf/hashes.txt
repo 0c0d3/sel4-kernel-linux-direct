@@ -1,0 +1,18 @@
+# hashes ff-bpf (sha256)
+cbae3c5b2b78137805c543a9474e6faa73163d360679c7b07ccf484d7f1abc26  logs/bpf-boot-1.log
+e7077aa46ddc5d15beca0a8a465b3bd537c9d744c13e0fff2fb8c332d7a890ad  logs/bpf-boot-2.log
+7e541e0c75650da1aefa8a3df0b5253413ccd9547b254c314752e120f7e5ddfd  logs/bpf-boot-3.log
+4fdac440dea8303667a997d9c7ef415dbef86dbb0d3244094b0a4164e0693761  logs/bpf-boot-4.log
+e040001a6c503e7d67e04e5208116edff30c1336caf96fc8c1ec0c6ca2690272  logs/bpf-boot-5.log
+f981a48b3c4264322d5763267b7d0d26b12b4a2d9eebf7677665e6d9a2a4b377  logs/build-patchcheck.log
+d163840e1a9756938cc11b4508cda2ce17fc7c6833fc78b23753ca4a0c08c6a5  logs/patch-apply.log
+5512bfea45610ef0a8261822c8f1b8479b9b3916f885fa973fbab833cd191891  MANIFEST.txt
+3c1cc6b914c30a56d9b9846ebada9415e16c71e2aa9395705e99dbf1d9427e26  ../../../src/firefox-bringup/bpf/ff-bpf.patch
+effe11624defe9841be68e37a2ac9557f661755d9f9f6d465946138fe0500a34  ../../../src/firefox-bringup/bpf/seccomp_test.c
+# kernel pristino (usado, no modificado)
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# root-task booteado en el ultimo ciclo (reproducido por patchcheck)
+58980babcf64b53ddf1d5293ddddc8ad7c07e9dc22408aa2142a50ae21927891  /tmp/opencode/sel4-direct7/ff-bpf/out/root-task.elf
+# docs
+255cb4811ace02212b9b6a604bdd4c9d7412864ce055e5319dcd10caccda6e82  RESULT.md
+e716f3074e808f26c01bbd2de70e8cf645d39b753041c226356801df63b3a4f8  ../../../src/firefox-bringup/bpf/README.md

@@ -1,0 +1,23 @@
+--- a/src/dynamic_loader.c	2026-12-12 14:00:35.336836724 -0300
++++ b/src/dynamic_loader.c	2026-12-12 14:00:35.339727078 -0300
+@@ -633,9 +633,17 @@
+         if(try_read(ld,maino->interp,&io)==0){ int iidx=ld->nobjs; ld->nobjs++; ld->interp_idx=iidx; parse_load_obj(ld,io,0,1); }
+         else LOG("[dynld] WARN PT_INTERP not readable in SELF_RELOC mode (continuing without it)");
+     }
+-    /* DT_NEEDED closure: main first, then interp */
+-    rc=load_needed_recursive(ld,0); if(rc!=DYNL_OK) goto out;
+-    if(ld->interp_idx>=0){ rc=load_needed_recursive(ld,ld->interp_idx); if(rc!=DYNL_OK) goto out; }
++    /* DT_NEEDED closure: main first, then interp.
++       LD_SO mode: preload ONLY main + interpreter. ld.so maps every
++       dependency itself at runtime, exactly like on Linux; preloading the
++       closure too would double-map each library (F4 copy + ld.so copy)
++       and exhaust frames/caps. SELF_RELOC still needs the closure. */
++    if(opts->mode==DYNL_MODE_SELF_RELOC){
++        rc=load_needed_recursive(ld,0); if(rc!=DYNL_OK) goto out;
++        if(ld->interp_idx>=0){ rc=load_needed_recursive(ld,ld->interp_idx); if(rc!=DYNL_OK) goto out; }
++    } else {
++        LOG("[dynld] LD_SO: preload main+interp only; ld.so resolves DT_NEEDED at runtime");
++    }
+     /* relocations */
+     if(opts->mode==DYNL_MODE_SELF_RELOC){
+         rc=setup_tls(ld); if(rc!=DYNL_OK&&rc!=DYNL_ERR_TLS) goto out;

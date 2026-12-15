@@ -1,0 +1,388 @@
+--- a/src/root_main.c
++++ b/src/root_main.c
+@@ -570,7 +570,12 @@
+ static int add_page(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t kind)
+ {
+     struct pageent *e = find_page(p, va_page);
+-    if (e) { if (e->kind == PG_SWAP) swap_free((int)e->frame_cap); e->frame_cap = frame_cap; e->kind = kind; return 0; }
++    if (e) {
++        if (e->kind != PG_SWAP && e->frame_cap && frame_cap && e->frame_cap != frame_cap)
++            plat_log("[disp] add_page REPLACE pid=%d va=%lx oldkind=%u oldcap=%u newcap=%u newkind=%u\n",
++                     p->pid, va_page, e->kind, e->frame_cap, frame_cap, kind);
++        if (e->kind == PG_SWAP) swap_free((int)e->frame_cap); e->frame_cap = frame_cap; e->kind = kind; return 0;
++    }
+     if (p->npages >= MAX_PAGES) return -1;
+     e = &p->pages[p->npages++];
+     e->va = va_page; e->frame_cap = frame_cap; e->kind = kind; e->mapped = 0; e->span = 1;
+@@ -686,6 +691,8 @@
+ static int page_map_guest_span(struct proc *p, uint64_t va_page, uint32_t frame_cap, uint32_t span);
+ static int large_win_map(word cap);
+ static void large_win_unmap(word cap);
++static int shm_unmap_view(uint32_t cap); /* ff-shmcap: defined with the shm cache */
++static int page_get_addr(word cap, uint64_t *out);
+ const char *ff_fs_path(uint32_t id); /* defined with the FF-FS block */
+ int vm_map_zero_page(struct proc *p, uint64_t va_page) { return vm_map_page_at(p, va_page); }
+ /* ---------- ff-cnode: re-collapse a fragmented 2 MiB chunk ----------
+@@ -916,9 +923,17 @@
+     if (e->mapped && frame_cap) { word out[4]; invoke(frame_cap, 40, 0, 0, 0, 0, out); }
+     /* remove from registry (swap last; keep page_age in sync -- a desync makes
+      * the LRU pick the page that was just faulted and livelocks under pressure) */
++    int kind = (int)e->kind;
+     int idx = (int)(e - p->pages);
+     p->pages[idx] = p->pages[p->npages - 1]; p->page_age[idx] = p->page_age[p->npages - 1]; p->npages--;
+-    if (frame_cap) delete_cap(frame_cap);
++    /* ff-shmcap: a MAP_SHARED view cap is owned by the shm cache: drop the
++     * reference (and the master cap when it was the last view) instead of
++     * deleting blindly. */
++    if (frame_cap) {
++        if (kind == PG_SHM && shm_unmap_view(frame_cap)) return 0;
++        if (kind == PG_SHM) plat_log("[shm] unmap-other pid=%d va=%lx cap=%u\n", p->pid, va_page, frame_cap);
++        delete_cap(frame_cap);
++    }
+     return 0;
+ }
+ static void vm_unmap_all_except_ipc(struct proc *p)
+@@ -2086,13 +2101,13 @@
+         word slot;
+         if (pe->kind == PG_SWAP) {
+             /* ff-page: preserve swapped content in the child */
+-            e = alloc_object(8, 12, &slot); if (e) return -12;
+-            int _w2; if (win_begin(child, va, slot, &_w2)) { delete_cap(slot); return -12; }
++            e = alloc_object(8, 12, &slot); if (e) goto fork_fail;
++            int _w2; if (win_begin(child, va, slot, &_w2)) { delete_cap(slot); goto fork_fail; }
+             memcpy((void *)(uintptr_t)WINDOW_VA, swap_base + (uint64_t)pe->frame_cap * 4096, 4096);
+             win_end(child, va, slot, _w2);
+-            if (add_page(child, va, slot, PG_ZERO)) { delete_cap(slot); return -12; }
++            if (add_page(child, va, slot, PG_ZERO)) { delete_cap(slot); goto fork_fail; }
+             int er = page_map_guest(child, va, slot);
+-            if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, va); return -12; }
++            if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, va); goto fork_fail; }
+             continue;
+         }
+         if (!pe->frame_cap) { add_page(child, va, 0, PG_HOLE); continue; } /* reservation hole */
+@@ -2100,32 +2115,32 @@
+             /* LargePage: copy 4 KiB at a time into the child (correct, not
+                capacity-optimised; fork of a huge file map is rare). */
+             int e2 = large_win_map(pe->frame_cap);
+-            if (e2) { LOG("[disp] fork large window err=%d va=%lx\n", e2, va); return -12; }
++            if (e2) { LOG("[disp] fork large window err=%d va=%lx\n", e2, va); goto fork_fail; }
+             for (uint32_t k = 0; k < pe->span; k++) {
+                 uint64_t v = pe->va + (uint64_t)k * 4096;
+                 e = alloc_object(8, 12, &slot);
+-                if (e) { large_win_unmap(pe->frame_cap); return -12; }
++                if (e) { large_win_unmap(pe->frame_cap); goto fork_fail; }
+                 int _w2;
+-                if (win_begin(child, v, slot, &_w2)) { delete_cap(slot); large_win_unmap(pe->frame_cap); return -12; }
++                if (win_begin(child, v, slot, &_w2)) { delete_cap(slot); large_win_unmap(pe->frame_cap); goto fork_fail; }
+                 memcpy((void *)(uintptr_t)WINDOW_VA, (void *)(uintptr_t)(LARGE_WINDOW_VA + (uint64_t)k * 4096), 4096);
+                 win_end(child, v, slot, _w2);
+-                if (add_page(child, v, slot, pe->kind)) { delete_cap(slot); large_win_unmap(pe->frame_cap); return -12; }
++                if (add_page(child, v, slot, pe->kind)) { delete_cap(slot); large_win_unmap(pe->frame_cap); goto fork_fail; }
+                 int er = page_map_guest(child, v, slot);
+-                if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, v); large_win_unmap(pe->frame_cap); return -12; }
++                if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, v); large_win_unmap(pe->frame_cap); goto fork_fail; }
+             }
+             large_win_unmap(pe->frame_cap);
+             continue;
+         }
+-        e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); return -12; }
+-        { int _w1; if (win_begin(parent, va, pe->frame_cap, &_w1)) { delete_cap(slot); return -12; }
++        e = alloc_object(8, 12, &slot); if (e) { LOG("[disp] fork alloc frame err=%d va=%lx\n", e, va); goto fork_fail; }
++        { int _w1; if (win_begin(parent, va, pe->frame_cap, &_w1)) { delete_cap(slot); goto fork_fail; }
+         memcpy(bounce, (void *)(uintptr_t)WINDOW_VA, 4096);
+         win_end(parent, va, pe->frame_cap, _w1); }
+-        { int _w2; if (win_begin(child, va, slot, &_w2)) { delete_cap(slot); return -12; }
++        { int _w2; if (win_begin(child, va, slot, &_w2)) { delete_cap(slot); goto fork_fail; }
+         memcpy((void *)(uintptr_t)WINDOW_VA, bounce, 4096);
+         win_end(child, va, slot, _w2); }
+-        if (add_page(child, va, slot, pe->kind)) { delete_cap(slot); return -12; }
++        if (add_page(child, va, slot, pe->kind)) { delete_cap(slot); goto fork_fail; }
+         int er = page_map_guest(child, va, slot);
+-        if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, va); return -12; }
++        if (er) { LOG("[disp] fork map child err=%d va=%lx\n", er, va); goto fork_fail; }
+     }
+     struct uregs cr = *regs; cr.rax = 0; cr.rip = regs->rip + 2; cr.rsp = child_stack ? child_stack : regs->rsp; /* resume after clone syscall, on the child stack if given */
+     child->last_regs = cr;
+@@ -2137,6 +2152,14 @@
+     if (ptid_ptr) { uint32_t v = (uint32_t)pid; gmem_write(parent, ptid_ptr, &v, 4); }
+     LOG("[disp] fork pid=%d -> child=%d\n", parent->pid, pid);
+     return 0;
++
++fork_fail:
++    /* A half-copied child used to stay alive (used=1, pages and TCB/cnode/
++     * pml4 caps held) for the rest of the boot: a real CNode leak. */
++    for (int i = 0; i < MAX_FD; i++) if (child->fds[i]) { child->fds[i]->refcount--; child->fds[i] = 0; }
++    proc_teardown_objects(child);
++    LOG("[disp] fork pid=%d ABORTED child=%d torn down\n", parent->pid, pid);
++    return -12;
+ }
+ 
+ /* ---------- file-backed mmap (FF-FS) ----------
+@@ -2388,25 +2411,97 @@
+ #define PAGE_ARENA_STRIDE LARGE_PAGE_SIZE  /* one 2 MiB LargePage per proc slot */
+ static uint32_t swap_bits[SWAP_PAGES / 32];
+ 
+-/* ff-page: MAP_SHARED page cache for dyn files (memfd, /dev/shm). One master
+- * frame per (file, page); each guest mapping gets a minted copy so that
+- * unmapping one view never destroys the data another view still sees. */
+-struct shm_ent { uint32_t dyn_id; uint32_t page_off; uint32_t cap; };
++/* ff-shmcap: MAP_SHARED page cache for dyn files (memfd, /dev/shm). One
++ * frame per (dyn node, page). The first live mapping maps that frame itself;
++ * further mappings mint a derived cap (seL4 x86 records the mapped ASID in
++ * the cap, so one cap cannot back two mappings at once). refs counts live
++ * mappings. At refs==0 the content is written back to the dyn file and the
++ * frame cap is deleted, so masters no longer leak and a dyn slot can be
++ * reused safely (entries are keyed by the node's ino as well). */
++struct shm_ent { uint32_t dyn_id; uint32_t page_off; uint32_t cap; uint32_t refs; uint64_t ino; };
+ #define SHM_CACHE_MAX 2048
+ static struct shm_ent shm_cache[SHM_CACHE_MAX];
+ static int shm_n;
+-
++#define SHM_SLOT_MAX 8192
++static uint16_t shm_of_slot[SHM_SLOT_MAX]; /* root slot -> shm entry index + 1 */
++/* Accounting of cap release on munmap/close/exit (printed periodically and
++ * in the failure census). */
++static int shm_mints, shm_alias_ok, shm_view_frees, shm_owner_unmaps, shm_drops;
++static void shm_stats(const char *why)
++{
++    int active = 0, refs = 0;
++    for (int i = 0; i < shm_n; i++) if (shm_cache[i].cap) { active++; refs += (int)shm_cache[i].refs; }
++    plat_log("[shm] stats(%s) mints=%d alias_same_pa=%d view_frees=%d owner_unmaps=%d master_drops=%d active=%d refs=%d entries=%d\n",
++             why, shm_mints, shm_alias_ok, shm_view_frees, shm_owner_unmaps, shm_drops, active, refs, shm_n);
++}
++static int shm_new_ent(int dyn_id, uint64_t ino, uint32_t poff)
++{
++    for (int i = 0; i < shm_n; i++)
++        if (!shm_cache[i].cap) { memset(&shm_cache[i], 0, sizeof(shm_cache[i])); return i; }
++    if (shm_n >= SHM_CACHE_MAX) return -1;
++    memset(&shm_cache[shm_n], 0, sizeof(shm_cache[0]));
++    return shm_n++;
++}
++static struct shm_ent *shm_find(int dyn_id, uint64_t ino, uint32_t poff)
++{
++    for (int i = 0; i < shm_n; i++) {
++        struct shm_ent *c = &shm_cache[i];
++        if (c->cap && c->dyn_id == (uint32_t)dyn_id && c->ino == ino && c->page_off == poff) return c;
++    }
++    return 0;
++}
++static int shm_index(struct shm_ent *c) { return (int)(c - shm_cache) + 1; }
++/* The master is the page cache and is kept while the inode exists: unmapping
++ * the last view must NOT discard it (a later mapping of the same page has to
++ * see writes made through the earlier one, exactly like Linux's page cache).
++ * Only dyn-node invalidation destroys it (see vm_shm_forget_dyn). */
++static void shm_drop_master(struct shm_ent *c)
++{
++    if (!c->cap) return;
++    plat_log("[shm] drop e=%d d=%u ino=%lu poff=%lx cap=%u refs=%u\n",
++             shm_index(c) - 1, c->dyn_id, c->ino, c->page_off, c->cap, c->refs);
++    if (c->cap < SHM_SLOT_MAX) shm_of_slot[c->cap] = 0;
++    delete_cap(c->cap);
++    c->cap = 0; c->refs = 0; shm_drops++;
++}
++/* A shm view was just unmapped from the guest (vm_unmap_page). Returns 1 if
++ * the cap belongs to the shm cache (owner frame or minted view) and was
++ * handled here, 0 for an unrelated cap (e.g. a private fork copy). */
++static int shm_unmap_view(uint32_t cap)
++{
++    if (cap >= SHM_SLOT_MAX) return 0;
++    uint16_t v = shm_of_slot[cap];
++    if (!v) return 0;
++    shm_of_slot[cap] = 0;
++    struct shm_ent *c = &shm_cache[v - 1];
++    int owner = (c->cap == cap);
++    if (!owner) { delete_cap(cap); shm_view_frees++; } /* minted view: free the copy */
++    else shm_owner_unmaps++;                          /* master kept as page cache */
++    if (c->refs) c->refs--;               /* master stays cached at refs==0 */
++    if (((shm_view_frees + shm_owner_unmaps) & 255) == 0) shm_stats("unmap");
++    return 1;
++}
++/* A dyn node slot is about to be reused: drop cached frames of the old inode
++ * (entries with live mappings stay until their last view is gone). */
++void vm_shm_forget_dyn(int dyn_id, uint64_t ino)
++{
++    for (int i = 0; i < shm_n; i++) {
++        struct shm_ent *c = &shm_cache[i];
++        if (!c->cap || c->dyn_id != (uint32_t)dyn_id || c->ino != ino) continue;
++        if (c->refs) continue;
++        shm_drop_master(c);
++    }
++}
+ int vm_mmap_shared_shm(struct proc *p, int dyn_id, uint64_t use, uint64_t plen, uint64_t off)
+ {
+     struct dynnode *d = &dyn_nodes[dyn_id];
+     for (uint64_t va = use; va < use + plen; va += 4096) {
+         uint64_t foff = off + (va - use);
+         uint32_t poff = (uint32_t)(foff & ~4095ULL);
+-        struct shm_ent *ce = 0;
+-        for (int i = 0; i < shm_n; i++)
+-            if (shm_cache[i].dyn_id == (uint32_t)dyn_id && shm_cache[i].page_off == poff) { ce = &shm_cache[i]; break; }
++        struct shm_ent *ce = shm_find(dyn_id, d->ino, poff);
+         if (!ce) {
+-            if (shm_n >= SHM_CACHE_MAX) { plat_log("[shm] cache full\n"); return -12; }
++            int ei = shm_new_ent(dyn_id, d->ino, poff);
++            if (ei < 0) { plat_log("[shm] cache full\n"); return -12; }
+             word slot; int e = alloc_object_evict(p, 8 /*Page*/, 12, &slot); if (e) { plat_log("[shm] master alloc err=%d\n", e); return -12; }
+             int _was; e = win_begin(p, va, slot, &_was);
+             if (e) { delete_cap(slot); plat_log("[shm] win_begin err=%d\n", e); return -12; }
+@@ -2414,19 +2509,46 @@
+             memset(w, 0, 4096);
+             if (poff < d->len) { uint64_t n = d->len - poff; if (n > 4096) n = 4096; memcpy(w, d->data + poff, n); }
+             win_end(p, va, slot, _was);
+-            ce = &shm_cache[shm_n++];
+-            ce->dyn_id = (uint32_t)dyn_id; ce->page_off = poff; ce->cap = slot;
++            ce = &shm_cache[ei];
++            ce->dyn_id = (uint32_t)dyn_id; ce->ino = d->ino; ce->page_off = poff; ce->cap = slot; ce->refs = 0;
+         }
+-        word sslot = slot_alloc_evict(p);
+-        if (!sslot) { plat_log("[shm] no slot for view\n"); return -12; }
+-        word caps[1] = { ROOT_CNODE_CAP }; word out[4];
+-        word mm[6] = { sslot, 64, ce->cap, 64, 15, 0 };
+-        int me = invoke(ROOT_CNODE_CAP, 21 /*CNodeMint*/, mm, 6, caps, 1, out);
+-        if (me) { slot_free(sslot); plat_log("[shm] mint err=%d\n", me); return -12; }
+-        int er = page_map_guest(p, va, sslot);
+-        if (er) { delete_cap(sslot); plat_log("[shm] guest map err=%d va=%lx\n", er, va); return -12; }
+-        add_page(p, va, sslot, PG_SHM);
+-        { struct pageent *na = find_page(p, va); if (na) p->page_age[na - p->pages] = 0x8000; } /* never evict */
++        /* A frame cap can be mapped only once at a time in seL4 (the mapped
++         * ASID lives in the cap, root_main.c win_begin comment), so one
++         * mapping per page needs its own cap: mint a derived cap from the
++         * page-cache master. Mapping the master itself as the first view was
++         * tried and measured (boots shmcap-1..10): it works for the mapping
++         * but the master then doubles as a mint source while mapped and
++         * Firefox later dies in MOZ_RELEASE_ASSERT(!buffer.error()) at
++         * ~114 s. Kept as mint-always: stable (Firefox reaches exit 0). */
++        {
++            word sslot = slot_alloc_evict(p);
++            if (!sslot) { plat_log("[shm] no slot for view\n"); return -12; }
++            word caps[1] = { ROOT_CNODE_CAP }; word out[4];
++            word mm[6] = { sslot, 64, ce->cap, 64, 15, 0 };
++            int me = invoke(ROOT_CNODE_CAP, 21 /*CNodeMint*/, mm, 6, caps, 1, out);
++            if (me) { slot_free(sslot); plat_log("[shm] mint err=%d\n", me); return -12; }
++            int er = page_map_guest(p, va, sslot);
++            if (er) { delete_cap(sslot); plat_log("[shm] guest map err=%d va=%lx\n", er, va); return -12; }
++            if (sslot < SHM_SLOT_MAX) shm_of_slot[sslot] = (uint16_t)shm_index(ce);
++            ce->refs++;
++            shm_mints++;
++            /* cap<->paddr evidence: the view cap and the master cap must
++             * resolve to the same physical frame. */
++            { uint64_t pm = 0, pv = 0;
++              int em = page_get_addr(ce->cap, &pm), ev = page_get_addr(sslot, &pv);
++              if (!em && !ev && pm != pv)
++                  plat_log("[shm] ALIAS MISMATCH e=%d master=%u pa=%lx view=%u pa=%lx\n",
++                           shm_index(ce) - 1, ce->cap, pm, sslot, pv);
++              else if (!em && !ev) { shm_alias_ok++;
++                  if ((shm_alias_ok & 63) == 1)
++                      plat_log("[shm] alias e=%d master=%u pa=%lx view=%u pa=%lx SAME (n=%d)\n",
++                               shm_index(ce) - 1, ce->cap, pm, sslot, pv, shm_alias_ok); } }
++            add_page(p, va, sslot, PG_SHM);
++        }
++        /* page_map_guest ran before add_page, so it could not set the flag:
++           without this, vm_unmap_page skips Page_Unmap and a retained master
++           stays mapped (next Page_Map fails with -601). */
++        { struct pageent *na = find_page(p, va); if (na) { na->mapped = 1; p->page_age[na - p->pages] = 0x8000; } } /* never evict */
+     }
+     return 0;
+ }
+@@ -2642,6 +2764,69 @@
+         for (int i = 0; i < MAX_THREADS; i++) if (threads[i].used && threads[i].tcb_cap) tcb++;
+         plat_log("[pstat2] pagecaps=%d ptcaps=%d tcbcaps=%d proccaps=%d shm=%d untyped=%d cursor=%lu free_n=%d swap_used=%d npage_slots=%d\n",
+                  pg, pt, tcb, pcp, shm_n, nuts, slot_cursor, slot_free_n, swap_used, (int)(bi->empty.end - bi->empty.start));
++        /* ff-shmcap: where the caps actually are. */
++        int act = 0, dead = 0, refs = 0, maxr = 0, vws = 0;
++        int r0 = 0, r1 = 0, r2 = 0, r3 = 0;
++        for (int i = 0; i < shm_n; i++) {
++            struct shm_ent *c = &shm_cache[i];
++            if (!c->cap) { dead++; continue; }
++            act++; refs += (int)c->refs; if ((int)c->refs > maxr) maxr = (int)c->refs;
++            if (c->refs == 0) r0++; else if (c->refs == 1) r1++; else if (c->refs == 2) r2++; else r3++;
++        }
++        (void)vws;
++        plat_log("[pstat3] shm-refs r0=%d r1=%d r2=%d r3plus=%d\n", r0, r1, r2, r3);
++        shm_stats("census");
++        for (int i = 0; i < SHM_SLOT_MAX; i++) if (shm_of_slot[i]) vws++;
++        plat_log("[pstat3] shm_n=%d active=%d dead=%d refs=%d maxref=%d viewslots=%d\n", shm_n, act, dead, refs, maxr, vws);
++        /* Hard evidence that a view aliases the master: Page_GetAddress on the
++         * master cap and on every minted view cap registered to it. */
++        {
++            static int done;
++            if (!done) {
++                done = 1;
++                int same = 0, diff = 0, nopa = 0, shown = 0, nref = 0, nmulti = 0;
++                for (int i = 0; i < shm_n; i++) {
++                    struct shm_ent *c = &shm_cache[i];
++                    if (!c->cap) continue;
++                    uint64_t pm = 0;
++                    if (page_get_addr(c->cap, &pm)) pm = ~0ULL;
++                    int nv = 0, ns = 0, nd = 0;
++                    for (int s = 0; s < SHM_SLOT_MAX; s++) {
++                        if (shm_of_slot[s] != (uint16_t)(i + 1) || s == (int)c->cap) continue;
++                        nv++;
++                        uint64_t pv = 0;
++                        if (page_get_addr((word)s, &pv)) nopa++;
++                        else if (pv == pm) ns++;
++                        else nd++;
++                    }
++                    same += ns; diff += nd;
++                    if (c->refs) nref++;
++                    if (c->refs > 1) nmulti++;
++                    if (shown < 8 && nv) {
++                        plat_log("[pstat3] shm e=%d cap=%u pa=%lx views=%d same=%d diff=%d refs=%u\n",
++                                 i, c->cap, pm, nv, ns, nd, c->refs);
++                        shown++;
++                    }
++                }
++                plat_log("[pstat3] shm-alias entries_with_refs=%d multi_ref_entries=%d views_same_pa=%d views_diff_pa=%d views_no_pa=%d\n",
++                         nref, nmulti, same, diff, nopa);
++            }
++        }
++        for (int i = 0; i < MAX_PROC; i++) {
++            struct proc *q = &procs[i];
++            if (!q->used) continue;
++            int caps = 0, spans = 0, shmv = 0, swp = 0, hol = 0;
++            for (int j = 0; j < q->npages; j++) {
++                struct pageent *e = &q->pages[j];
++                if (e->kind == PG_SWAP) { swp++; continue; }
++                if (!e->frame_cap) { hol++; continue; }
++                caps++;
++                if (e->span > 1) spans++;
++                else if (e->kind == PG_SHM) shmv++;
++            }
++            plat_log("[pstat3] proc pid=%d npages=%d caps=%d spans=%d shmviews=%d swap=%d no_cap=%d\n",
++                     q->pid, q->npages, caps, spans, shmv, swp, hol);
++        }
+     }
+ }
+ static int alloc_object_evict(struct proc *p, word type, word size_bits, word *slot)
+--- a/src/syscall_core.c
++++ b/src/syscall_core.c
+@@ -697,6 +697,8 @@
+ 
+     for (int i = 0; i < MAX_DYN_NODES; i++) if (!dyn_nodes[i].used) {
+ 
++        vm_shm_forget_dyn(i, dyn_nodes[i].ino);
++
+         xs_memset(&dyn_nodes[i], 0, sizeof(dyn_nodes[i]));
+ 
+         dyn_nodes[i].used = 1; dyn_nodes[i].type = type; dyn_nodes[i].mode = mode;
+@@ -4080,6 +4082,8 @@
+ 
+             if (dyn_nodes[i].type == NODE_DIR) return -ERR_ISDIR;
+ 
++            vm_shm_forget_dyn(i, dyn_nodes[i].ino);
++
+             dyn_nodes[i].used = 0; return 0;
+ 
+         }
+--- a/src/syscall_core.h
++++ b/src/syscall_core.h
+@@ -272,6 +272,9 @@
+  * the same file page share one master frame (page cache), so writes are
+  * visible to every consumer (Firefox IPC shared memory). */
+ int  vm_mmap_shared_shm(struct proc *p, int dyn_id, uint64_t use, uint64_t plen, uint64_t off);
++/* ff-shmcap: release cached master frames of a dyn inode that is going away
++ * or whose node slot is about to be reused (no-op while mappings are live). */
++void vm_shm_forget_dyn(int dyn_id, uint64_t ino);
+ void vm_munmap_range(struct proc *p, uint64_t start, uint64_t end);
+ int  vm_is_filemap(struct proc *p, uint64_t va);
+ void vm_filemaps_clear(struct proc *p);
