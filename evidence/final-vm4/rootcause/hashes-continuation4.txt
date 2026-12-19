@@ -1,0 +1,29 @@
+# hashes - ff-rootcause continuation 4 (2026-12-17/18)
+# kernel (pristine, verified before/after every boot):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# final patch and ELF:
+15e183472bfc78b866c4208a0d9a5a416c461e0f6c06e4168f00edeb821b2582  ff-rootcause.patch
+ed209a8363ed727cc870a7d7f50f92ebd1fe2f36dd8d6eb13ced968c0f7d9316  proj/out/root-task.elf
+# per-boot ELF (root-task.elf) sha256:
+41 7fdf627d978bc3f0f1d782bcec87c04a2cd19fae586cdd738035b6ea4f0dd39c
+42 b62e17a49cd251d592a13630697c3b68030913f0c6b65ed7e2dcc5845f71b65f
+43 b62e17a49cd251d592a13630697c3b68030913f0c6b65ed7e2dcc5845f71b65f
+44 0fe1747bbcbfc764cb5a44932f81476d4184c6420974c0735ac9192cef5729ca
+45 147328d677cd94296f1b3a88070a9d9bb49a2d67e410e51a51f11af411f1e2e6
+46 ed209a8363ed727cc870a7d7f50f92ebd1fe2f36dd8d6eb13ced968c0f7d9316
+47 ed209a8363ed727cc870a7d7f50f92ebd1fe2f36dd8d6eb13ced968c0f7d9316
+# FF-FS images used:
+ad710e032627cf9127ff9467af96689b84c0877248768123cd500e4d1a523954  x/firefox-idle41.img
+7168cb9cfb2f98599b94445dac0633d9e3403d280d45576a89caebd210347bbf  x/firefox-idle44.img
+8f6c2a5e72689a87c5d923a07b49a712805957c9538954c24dfe69d663a4a769  x/firefox-idle46.img
+# omni.ja instrumented (browser/main) for idle46 image:
+b8934c22aa88c42e92d9df9bd1d299b860dc2c99854baebb5ff85355f42e573b  work-idle/browser-omni-idle.ja
+8bf0c6bacf08253e50cde1cb94f763374d6b9258a29789f84816ccea71f4b130  work-idle/main-omni-idle46.ja
+# serial logs (gz) copied to logs-continuation/:
+8b39a0a708b7395288487a45db30ea6ba271ecd0c1534b81d064edc999dae423  logs/rootcause-idle41-41.log.gz
+cb0d6e423d907366150f51b4c36b83af331b0899890bc1c53b0337470d80699f  logs/rootcause-idle42-42.log.gz
+83f7d637369f5796fb396c9c7825e9886e98ef245ada488321ba1eb3ecca9753  logs/rootcause-idle43-43.log.gz
+e9bfd7f7a8e00365f4b2f817fb8bdd3c396585c590354392921701a131d8f593  logs/rootcause-idle44-44.log.gz
+6812f3c3f1ae01483c034d772373ba02dfbef9311cd35242569af9ce5663ec6e  logs/rootcause-idle45-45.log.gz
+aa3daddb52e1c257577b61e14cdc89e9393591fbcecaa5c330c9a6d547ebcee5  logs/rootcause-idle46-46.log.gz
+3c5c69987e2334235da0e3a878d0226fa92bac03b28d8cd48f7bdb3753e81e2e  logs/rootcause-idle47-47.log.gz

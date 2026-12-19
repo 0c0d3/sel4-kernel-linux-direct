@@ -1,0 +1,29 @@
+# kernel (pristine, verified before/after every boot)
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# base patch
+53d40c2a5b6f1df1b0cf69ad1cf9620496379cbb96798e6a42316c8584dd641c  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/childcap/ff-childcap.patch
+# delivered patch
+957cd35489f26f69e02e726d72a0ade5f6ada33dcc5a1c4d465a5a96deb1dc54  ff-rootcause.patch
+# final ELF (boot 33)
+437f298aa7ac5449d03f5120da09bfb6bc26950bbe7b76ac4860e7e910e918e0  elfs/boot-33.elf
+# logs shipped in logs-continuation/
+cb92b8792c4dafd3ad6bc2752d34dc05d63e7d7909bbc2c4eb198338d0c3cde9  logs-continuation/rootcause-anc29-29.log.gz
+0775288c39f08327087591906ec6ebadad134caf1ec561c494ba959df7bc484e  logs-continuation/rootcause-ctl21-21.log.gz
+c91a1986cd5899fcfdb2bf3a50e51634d9a6b36d0d5654945b6ddfdf30b3c80b  logs-continuation/rootcause-dslog26-26.log.gz
+b863e1780e64d0c61b0edd0e2f3147ed3e10101288d88bf86f47cc4773f88a3f  logs-continuation/rootcause-fix18-18.log.gz
+20ca8fea82a6693337f86b8e481bef56f6dd9f7d10e4218a13be5df65e279782  logs-continuation/rootcause-fixprobe19-19.log.gz
+a78e603204d47f6c24a723b0b0203e14606090f8ef49f39634f26012e48bd39a  logs-continuation/rootcause-fr33-33.log.gz
+5641acefd7165658cdbfa03f357e31bc68b01e70eb305dbed961da9f37d4605a  logs-continuation/rootcause-gsfix27-27.log.gz
+165d184fddf0f267e2a0cf1fe194ae147b5da95ef805525025be149f0fad14e7  logs-continuation/rootcause-jart13-13.log.gz
+85e396dc8cc82321884ca1ba70673d851846315c29bace117dbceb25dd24e9e5  logs-continuation/rootcause-long24-24.log.gz
+036054d63640f409cd69878ae1d10cb3ea9b0ca9ead486d8b8415dec70d987aa  logs-continuation/rootcause-lp30-30.log.gz
+cb5ed9007ff3963d70d5df27d553cff2e191ce2ea57e2d43e324e72d2a1799e4  logs-continuation/rootcause-mem6g28-28.log.gz
+6ce1da5c09bb13e16cfab2efa9b3c43523e90aad919271a28da5da6c604c8c6c  logs-continuation/rootcause-mozlog22-22.log.gz
+1cd6cbd0d63d0d1e2a12d979cc7a0e66423653624b8d3b1a5b21e565d254d0d7  logs-continuation/rootcause-obj32-32.log.gz
+b56808ffcee86ca9585e3fe590b96f210791f15b94ae4d9f15057b3fbe2ceec8  logs-continuation/rootcause-probe14-14.log.gz
+08c97a544211ede0ac152e8b8db1fcc84cf902ae2d0111923f7f9a7bda97e074  logs-continuation/rootcause-probe16-16.log.gz
+597dc143f6f00c73e1ce5c1e79cf687748cced6495a34698fef2d779aec99a7a  logs-continuation/rootcause-probe17-17.log.gz
+99a31a0f160aa7389ba5ac01ff6b1cb68ec5e06461958fbd1c2c76e5680ea1df  logs-continuation/rootcause-probe20-20.log.gz
+fb156f2ca77d3c5ab8f4fc57c7163920080d654e09d565873570314677814289  logs-continuation/rootcause-quiet23-23.log.gz
+7db63c1f3f22f7f143b002be7e7a9cf481fbd4b1b19e8a8a9f295fec105855df  logs-continuation/rootcause-stream31-31.log.gz
+4c2aeed177fb9e71e8beb519db75bceef0c1528aa7c74895e22eed2dfe15e34e  logs-continuation/rootcause-xmllog25-25.log.gz

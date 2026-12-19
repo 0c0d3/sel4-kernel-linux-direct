@@ -1,0 +1,17 @@
+# hashes - ff-rootcause continuation 5 (2026-12-18)
+# kernel (pristine, verified before/after every boot):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# final patch and ELF:
+25181ca20ee672b2983b4caf92266321b00d7fdafcfe81bea14337a947fb5a9a  ff-rootcause.patch
+4e786cf735b3e28809f03253a9ce0a80e72ef0fb66a794864eda0e91d5488de2  proj/out/root-task.elf
+# per-boot ELF (root-task.elf) sha256:
+48 ed209a8363ed727cc870a7d7f50f92ebd1fe2f36dd8d6eb13ced968c0f7d9316
+49 4e786cf735b3e28809f03253a9ce0a80e72ef0fb66a794864eda0e91d5488de2
+50 4e786cf735b3e28809f03253a9ce0a80e72ef0fb66a794864eda0e91d5488de2
+# serial logs (sha256, first 16 hex):
+48 422c409871805d1b  rootcause-ipc48-48.log        (MOZ_LOG=ipc:5,DocumentChannel:5,LoadGroup:4)
+49 8b45513138b535b5  rootcause-ipcdbg49-49.log     (MOZ_LOG=ipc:5,DocumentChannel:5 + traza [ipc] de cabeceras)
+50 2e9823b88f9e6639  rootcause-shot50-50.log       (MODE=shot: firefox --headless --screenshot)
+# rendered page (boot 50): /tmp/shot.png in the guest, recovered from the serial base64
+9e0c32b06810e6d3858f12ab66b26bb5  shot50.png   (md5; guest md5sum matches; 13619 B, 1366x768 RGBA)
+171ac8282d8056a8  shot50.png   (sha256, first 16 hex)

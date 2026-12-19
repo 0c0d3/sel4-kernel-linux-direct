@@ -1,0 +1,61 @@
+# kernel
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# base patch
+53d40c2a5b6f1df1b0cf69ad1cf9620496379cbb96798e6a42316c8584dd641c  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/childcap/ff-childcap.patch
+# delivered patch
+d0aa12159b8a99e846560f64a29448c82abd10a627d0c8c76da384557c1a74d4  /tmp/opencode/sel4-direct7/ff-rootcause/ff-rootcause.patch
+# elfs
+d89696692a121f67f48dd058c638e2c07298e6df27a8d8e4067095ed5b41bfaf  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/elfs/boot-10.elf
+343fd30f39ca98c346dea4b2869a4a370fbfddd0a5a8b4c8443bad67120ab0c3  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/elfs/boot-11.elf
+9b34de821dc280e8545ba875ba769603c3eef3bf90d9d8ba544f0a0f21d831a7  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/elfs/boot-12.elf
+11d3f2d5122585569daf09b93acc9d51b4ae460626affb62fb7a606936274154  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/elfs/boot-4.elf
+7916ca3bfb700ef5206d6d1c9d50ecb5ad684b90563442e08164189d92eda6c1  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/elfs/boot-6.elf
+d89696692a121f67f48dd058c638e2c07298e6df27a8d8e4067095ed5b41bfaf  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/elfs/boot-9.elf
+# logs
+96d00b180e7b8d613bb07b2c66367ba5302aaf5b87e7588954bebb0240c5d9bf  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot1.driver.out.gz
+6aed70584a02a476eb192e7e514732581be554158d6e5e87405b8e1b45fe54e1  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot10.driver.out.gz
+29bcb369d0f7160a991c4d09dd0a3a16c783f212ab1930760c143f8ff282065a  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot11.driver.out.gz
+6ea5468332838e6ba126d6e3e9c87fbf32992d4245eb04e94bbf60d191544f2a  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot12.driver.out.gz
+1882fdce92b7db245ec4eca6aad288fbcca34e483e10960b3e287e131c2ca463  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot2.driver.out.gz
+8c90ce06a66d6cf6ecbd98326aa31b7c616485328298c1aa8b66553c6de3ce31  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot3.driver.out.gz
+01db4ba311ca276e75b6b22db23bb3bfe8db9b0896684b88c1341c25ae90a31f  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot4.driver.out.gz
+65596910e94e584fdcf0feded29a6e03a50ea553c93b5edeb6ed2e2efbc8c9e0  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot5.driver.out.gz
+299370ad1d22eb5b80fbe1ec9c9e178687057c249c94a37742d914afe71561f4  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot6.driver.out.gz
+718de447ea1c672ebc1961720da4d76cc191a3defa930aa2f70a3baae8e4313c  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot7.driver.out.gz
+68dded08ca544fad72f407af24d48ecddf4ef022beccb8e116258bbaa0dc4371  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot8.driver.out.gz
+cfe75897eed6224868821efa9897a1c2cbbf4d8510270b45b816df58da51cce8  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/boot9.driver.out.gz
+fffe1906760432e0db89b700c9536d380859a9942dc51615381e8a7be78b7975  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-boot-1.log.gz
+d6b5ab37183b29be1e2627898e1eb263349b9de6fe6b358ffee2e14ae22a341f  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-boot-1.log.time
+d1386bae441183a8b32eda9bb970df147fa70307efdace01074e453ac9619014  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-diag2-2.log.gz
+4b7d2c99511b905dca063525691892d61f90eac7ea7bfbfe07b3ca0f8ef7b5a4  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-diag2-2.log.time
+689485940c3d7fbca2a69658fda04107130db8a50118586f1497fc089df5acbb  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-diag3-3.log.gz
+8fad05d7d526da519df03341e99d2edc6fd9181db44f19bc04dd275e9a367031  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-diag3-3.log.time
+45f9275cf9c0f27570ce1222c533543d15e264c53fcfc75e1a546637d6385cc2  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-final12-12.log.gz
+e9b43ecd1af700c2e031307bd2b91c790e684de09d0343f6bc0836e6c3beeada  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-final12-12.log.time
+6a7d6b62a8b6f487076fd5ebf4730c9b620eecfe9abc32356ab86c346524900b  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-jart9-9.log.gz
+7219cdd3f2f9ff3ff2d6c25fea2a0f782977581adc11b2bb77c160985f6a1821  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-jart9-9.log.time
+6a29b7893ca3004b2c425fd91dd4870fde434907dabf78ab339bea02479b67e3  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-mil4-4.log.gz
+b6c925fb72671e75322819598c101b0649407fa738af218f8a0fd72b0989f49a  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-mil4-4.log.time
+b97b93b8b11414d95b009239913f6cd25ca59ee499be107415919206196c9dc9  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-mil5-5.log.gz
+579054f498f7ed4900fe9b20700ae389a4bb55edf6a91a935c1531875f25a2a9  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-mil5-5.log.time
+ea26ace37b2c0edbc500e7016c6d31ade16c82fa0f529122e33cf3916f5d5f9e  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-mil6-6.log.gz
+a36e08c92d4851c47ccde6745d6085d4659737a9d5397628369d51c3f04e637a  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-mil6-6.log.time
+8e504977cee965388c431eca9d0960b93575c600e5842f38a51045b4ce7d3412  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-wd10-10.log.gz
+f5ac3d1a620818a8264e335bf65471e83f64be0e82d4e7745db6352dde784b94  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-wd10-10.log.time
+e28fcd72ca6f640c15ad316c9e2de944636969c81b4e7589c4b7d1d83fa6ae3c  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-wd11-11.log.gz
+d079b684d3d2b53616d6d102a0147b9a1393f6e5d0522ecb77aab37f0433d10e  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-wd11-11.log.time
+7c381999c4014ed965cfca9f19dc4e88bb8ea5d28d9b6bd0d848641bfc4ad877  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-ww8-8.log.gz
+358e3ac8e4876081a1bf767d77b8508fccbfcec4683bb94b020a43457f675521  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-ww8-8.log.time
+de6cb594b4cd5aab7f8bd989336d232403a0adb5b0e3ae471d35eae30c276092  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-xml7-7.log.gz
+0073b9a10e4bfbd9b41e23cf7074d705f86c97e3bbaf32b7d5e92209bb73d334  /tmp/opencode/sel4-direct7/ff-rootcause/evidence-out/logs/rootcause-xml7-7.log.time
+# continuation (2026-12-17, second session)
+d5bdd140c0dd3edd097d037cba1376209bd59a889f23dc913091314c93a6a0a9  src/firefox-bringup/rootcause/ff-rootcause.patch
+01bbb2787baee45c51fa76893f18edfc0f781c9cb259fdc5d8e07c7743e72907  /tmp/opencode/sel4-direct7/ff-rootcause/proj/out/root-task.elf (final delivered ELF; patchcheck rebuild is byte-identical)
+# per-boot ELF hashes of the continuation (full 64-hex in the boot ledger rows; the
+# intermediate ELFs were overwritten in the sandbox and are not archived):
+#   13/14/16 be9988c20082dd013c31fa6ec084dc7779eb0e42a3c51253c58e7623bdd96734 (JAR trace)
+#   17       af3e424bf0feedb986b9c6ecc40fc63780bdccf957fdeb72218c3b3ab04c7ec0 (failure traces)
+#   18       0d3184f0241a94af90b0ee6d053d0a715736fb76092bddf11a14d2b4d79eebef (mmap region fix)
+#   19..22   1eae066229e757cf33b40092777c53d274006a7237a63972cc8dc70aa8147376 (mmap fix + poll-kind)
+#   23..26   064c30a37845238382d991e82775d7a861a944010c23882f90f1d2ef0798e2d3 (quiet logs)
+#   27/28    668861ac41c3cd5b844d1bd13e8a51ac470cb377b9f76f92b04d182238826905 (arch_prctl GS fix)

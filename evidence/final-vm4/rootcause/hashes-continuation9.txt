@@ -1,0 +1,24 @@
+# hashes - ff-rootcause continuation 9 (tenth session, 2026-12-18)
+# kernel (pristine, verified before/after every boot):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# base patch this session's patch applies on:
+53d40c2a5b6f1df1b0cf69ad1cf9620496379cbb96798e6a42316c8584dd641c  /home/e/Documentos/Proyecto predeterminado/sel4-kernel-linux-direct/src/firefox-bringup/childcap/ff-childcap.patch
+# final patch and ELF (mkpatch_rc.sh: clean apply on ff-childcap + byte-identical rebuild):
+ef9fde9e7c651b6f4a59aafaa133b8f4806036a0545e555d95982ab7478819e6  ff-rootcause.patch
+35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33  proj/out/root-task.elf
+# per-boot ELF (root-task.elf) sha256:
+67 35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33
+68 35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33
+69 35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33
+70 35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33
+71 35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33
+72 35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33
+73 35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33
+# serial logs (sha256):
+5274b1d4da58917183b3efb50d4f968daef94cc3ad1ce10e25d0a054f44ba6b0  logs/rootcause-nc67-67.log
+577176efb39af987c6b7b11fb5bb3c466fc8edb00f7cc2a38ba090ecd6d844e9  logs/rootcause-nc68-68.log
+d42ad82ab4ee8d262b5b1731220e10a63341a22eeb8edd944b7e7e0f5898a83a  logs/rootcause-nc69-69.log
+1c74120fb8c3064be37f878f39a5098bef8edd8abbda71ada56f96b0dce82358  logs/nc-blocking-70.log
+0187f14b9d70237ecdc93a607140adb77b7575a67604fd513a4cda16124854e9  logs/rootcause-nc71-71.log
+aa37a8b7ded8461e7a9197af2827a0b40506c7ff7fef7435eb4c91366a3ed43c  logs/rootcause-nc72-72.log
+44febb5df2adc0da43f4e58ff04c665504a0c265679ce0c8f1a56cdcb9ec3452  logs/rootcause-nc73-73.log

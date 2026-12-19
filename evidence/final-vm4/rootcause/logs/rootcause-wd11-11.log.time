@@ -1,0 +1,2 @@
+START 1797499603 jue 17 dic 2026 06:26:43 -03
+END 1797500669 jue 17 dic 2026 06:44:29 -03 (same terminal; watchdog js broken (setTimeout undefined in jsm), soft-wake not yet)

@@ -1,0 +1,29 @@
+# hashes - ff-rootcause continuation 7 (eighth session, 2026-12-18)
+# kernel (pristine, verified before/after every boot):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# base patch this session's patch applies on:
+53d40c2a5b6f1df1b0cf69ad1cf9620496379cbb96798e6a42316c8584dd641c  ff-childcap.patch
+# final patch and ELF (mkpatch_rc.sh: clean apply on ff-childcap + byte-identical rebuild):
+0c256af85184e55fbedf8d1169ce0e7f60c0664c80b87d39dcfe33fb17ad4867  ff-rootcause.patch
+93c6bff65d40bdcdc4592c6a0ce6f99af3cc5b6c2767ec17310ecfafc9ce1758  proj/out/root-task.elf
+# per-boot ELF (root-task.elf) sha256:
+55 b9c33447e25ab2eb8972999eb77e9b4d9e7b598b98f541f20d63bbd16f4d1e1c   (aborted boot, ELF not preserved)
+56 2ae86433eaec567294362c22e705286c876f66effce9f9964416e7451c98d56e   elfs/boot-56-58.elf
+57 2ae86433eaec567294362c22e705286c876f66effce9f9964416e7451c98d56e
+58 2ae86433eaec567294362c22e705286c876f66effce9f9964416e7451c98d56e
+59 ad4d9bbcf58c3283e8e5863d82a904dc9f28f06cd34cb7061df55e8784a63368   elfs/boot-59-60.elf
+60 ad4d9bbcf58c3283e8e5863d82a904dc9f28f06cd34cb7061df55e8784a63368
+61 93c6bff65d40bdcdc4592c6a0ce6f99af3cc5b6c2767ec17310ecfafc9ce1758   elfs/boot-61-62-final.elf
+62 93c6bff65d40bdcdc4592c6a0ce6f99af3cc5b6c2767ec17310ecfafc9ce1758
+# serial logs (sha256, first 16 hex):
+55 5b50c7f0360dac4b  rootcause-fxs55-55.log   (aborted early, partial)
+56 7973fe59f5d872f6  rootcause-fxs56-56.log
+57 e4d0249670b86515  rootcause-net57-57.log
+58 447e7f55cc43cad8  rootcause-wd58-58.log
+59 07ec15a74192ec6f  rootcause-sq59-59.log
+60 10c87648c485567e  rootcause-st60-60.log
+61 acc1ffa6e9f4a7dd  rootcause-rand61-61.log
+62 b18d6fcf7b648f3e  rootcause-nl62-62.log
+# note: the patch previously stored in this dir (de5b76e3, continuation 6) has been
+#       replaced by 0c256af8, which rebuilds the continuation-7 final ELF 93c6bff6.
+#       The continuation-6 final ELF is preserved as elfs/boot-54-final.elf (4e786cf7).

@@ -1,0 +1,18 @@
+# hashes - ff-rootcause continuation 10 (decima primera sesion, 2026-12-18)
+# kernel (pristine, verified before/after every boot):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# final patch and ELF (mkpatch_rc.sh: clean apply on ff-childcap + byte-identical rebuild):
+77fc708ca41ff5f5da75270078f93010577ec33796ce2f55ad3057e3b9a32773  ff-rootcause.patch
+a18949643baa3e995f00528d8ef6339cfc943d7a81050c6e96af2baa4fbc94c8  root-task.elf
+# per-boot ELF (root-task.elf) sha256:
+74  f05c7d3f416957b0f24cc7d69263eeea16a36689eed274180f2b326dc418fe75
+75  ca88f8d245fadc218e14bbbc6c72b532c21776dedc14bf156c5ecccca81b2381
+76  a18949643baa3e995f00528d8ef6339cfc943d7a81050c6e96af2baa4fbc94c8
+# serial logs (sha256):
+d28bd68ca3cee3fbf902eac759c97a348e893b750b1c8b9519d77673acb35caf  logs-continuation/rootcause-nc76-76.log
+# GOAL evidence: screenshot produced by Firefox on seL4 showing linuxfoundation.org
+# (boot 76: firefox --headless --screenshot https://linuxfoundation.org, shot_rc=0)
+# guest-printed md5 and host md5 of the PNG recovered from the serial base64 are identical:
+f7918c07419f5f9dff7fe1ec651fd73a  /tmp/shot.png (guest) == shot76-linuxfoundation.png (host)
+1c88f9e11cf7b5cf54c4848303998bf0e05e219c9d9d8b16500a221a36af0adb  shot76-linuxfoundation.png (sha256)
+# PNG: 1476882 bytes, 1366x6488 RGBA

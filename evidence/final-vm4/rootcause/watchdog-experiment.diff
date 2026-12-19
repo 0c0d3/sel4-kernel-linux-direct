@@ -1,0 +1,54 @@
+--- proj/src/root_main.c	2026-12-18 06:48:01.125001688 -0300
++++ /tmp/opencode/root_main.wd.c	2026-12-18 06:48:01.098567145 -0300
+@@ -1476,11 +1476,26 @@
+     int n = 0;
+     for (int i = 0; i < MAX_THREADS; i++) {
+         struct thread *t = &threads[i];
+-        if (!t->used || t->park_kind != 1) continue;
++        if (!t->used || !t->park_kind || t->state == PR_ZOMBIE) continue;
++        /* continuation 6: wake every park kind with a legal pseudo-return
++           (EINTR where a signal could interrupt the syscall, 0 for readiness
++           waits) to test whether the mutex holder is parked outside futex. */
++        long res = 0;
+         uint32_t cur = 0; int gr = -1;
+-        if (t->proc) gr = gmem_read(t->proc, t->futex_uaddr, &cur, 4);
+-        plat_log("[dl] wd tid=%d uaddr=%lx val=%x cur=%x gr=%d\n",
+-                 t->tid, (unsigned long)t->futex_uaddr, t->futex_val, cur, gr);
++        switch (t->park_kind) {
++        case 1: /* futex: spurious wakeup is legal */
++            if (t->proc) gr = gmem_read(t->proc, t->futex_uaddr, &cur, 4);
++            res = 0; break;
++        case 2: res = -4; break; /* pipe read: EINTR */
++        case 3: res = 0; break;  /* poll: spurious timeout */
++        case 5: res = -4; break; /* eventfd read: EINTR */
++        case 6: res = -4; break; /* wait4: EINTR */
++        case 7: res = 0; break;  /* epoll_wait: spurious 0 */
++        default: continue;      /* nanosleep etc: leave alone */
++        }
++        plat_log("[dl] wd tid=%d kind=%d uaddr=%lx val=%x cur=%x gr=%d\n",
++                 t->tid, t->park_kind, (unsigned long)t->futex_uaddr, t->futex_val, cur, gr);
++        thread_set_rax(t, (uint64_t)res);
+         word out[4];
+         int re = invoke(t->tcb_cap, 12 /*TCBResume*/, 0, 0, 0, 0, out);
+         fx_push((uint32_t)t->tid, 0x101, t->futex_uaddr, t->last_regs.rip, t->futex_val, cur, 0, re == 0, 0);
+@@ -5284,10 +5299,16 @@
+         stall_check(ft->tid);
+         if ((loop_iters & 255) == 0) reap_zombie_threads(ft->tid);
+         if ((loop_iters % 30000) == 0) {
+-#if 0 /* ff-gecko diagnostic boot: do not force-unpark; observe the pristine stall */
+-            int nwd = lm_watchdog_unpark();
+-            plat_log("[dl] watchdog iter=%lu unparked=%d\n", (unsigned long)loop_iters, nwd);
+-#endif
++            /* ff-rootcause continuation 6: watchdog experiment.  A spurious
++               futex wakeup is legal, so force-resume parked futex waiters to
++               break a lost-wakeup / holder-parked deadlock.  Bounded so the
++               serial log stays affordable. */
++            static int nwd_runs;
++            if (nwd_runs < 40) {
++                nwd_runs++;
++                int nwd = lm_watchdog_unpark();
++                plat_log("[dl] watchdog iter=%lu unparked=%d\n", (unsigned long)loop_iters, nwd);
++            }
+         }
+         int lm_trace = 0; /* ff-gecko: per-trap trace flood disabled */
+         if ((loop_iters % 20000) == 0 && periodic_dumps < 12) {

@@ -1,0 +1,19 @@
+# hashes - ff-rootcause continuation 6 (seventh session, 2026-12-18)
+# kernel (pristine, verified before/after every boot):
+cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a  /home/e/Documentos/Proyecto predeterminado/sel4-linux-integration/first-build/kernel-x86_64-pc99
+# final patch and ELF (unchanged from continuation 5 behaviour; patch text regenerated):
+de5b76e33422d3251c6cc9cf8f60c261704621a19ef7098e983b913df4354f28  ff-rootcause.patch
+4e786cf735b3e28809f03253a9ce0a80e72ef0fb66a794864eda0e91d5488de2  proj/out/root-task.elf
+# per-boot ELF (root-task.elf) sha256:
+51 4e786cf735b3e28809f03253a9ce0a80e72ef0fb66a794864eda0e91d5488de2
+52 ed20f99e7ce7e7ccbf2d7d4ecfb84554ef259dc16a3ac0f8d2980cc70e714cea
+53 d6949a608c8c42b1a49d35c92527431dc07c415769a4aea76f940dd00ad1a2b2
+54 4e786cf735b3e28809f03253a9ce0a80e72ef0fb66a794864eda0e91d5488de2
+# serial logs (sha256, first 16 hex):
+51 68496dc54344a0c3  rootcause-lf51-51.log
+52 ac0edddabdd66717  rootcause-wd52-52.log
+53 cd6401d4f8680b09  rootcause-wd53-53.log
+54 ce0413aaa0ae58b4  rootcause-sm54-54.log
+# note: ff-rootcause.patch previously stored in this dir (continuation 4) was 15e18347;
+#       the continuation-5 patch 25181ca2 was never copied here; this dir now holds de5b76e3,
+#       which rebuilds the same final ELF 4e786cf7.

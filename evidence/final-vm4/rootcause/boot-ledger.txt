@@ -1,0 +1,166 @@
+# boot ledger - ff-rootcause (presupuesto 12, usados 12)
+# n  ELF sha256 (12)                                          imagen del browser                         resultado
+1   a22b94018fcc0238968b519adad107cef7cc3434590d51f9b735a097f9600af2 original                                   Waiting; nombres de hilos; poll del principal siempre ready
+2   a9b6feb85c1628fcc9ef6d5875aa01bc055bfc7b290b87569076c4b4f2727eb7 original                                   Waiting; consola muestra fallos SQLite/Places; recursos no agotados
+3   0fb91574e253a354360fa15e89b54396424b2a71d1bab1730bba9ec5255e8e7f diag (promise forzado)                      Waiting tambien sin session restore
+4   11d3f2d5122585569daf09b93acc9d51b4ae460626affb62fb7a606936274154 mil (hitos)                               7 cat_items y nada mas; fsync no arregla SQLite
+5   7916ca3bfb700ef5206d6d1c9d50ecb5ad684b90563442e08164189d92eda6c1 mil2                                      places.sqlite abre; mismo terminal
+6   7916ca3bfb700ef5206d6d1c9d50ecb5ad684b90563442e08164189d92eda6c1 mil3                                      sin global-scripts.js ni fases
+7   7916ca3bfb700ef5206d6d1c9d50ecb5ad684b90563442e08164189d92eda6c1 mil5                                      0 marcas xhtml
+8   7916ca3bfb700ef5206d6d1c9d50ecb5ad684b90563442e08164189d92eda6c1 mil6                                      openWindow retorna; ningun evento del documento
+9   d89696692a121f67f48dd058c638e2c07298e6df27a8d8e4067095ed5b41bfaf mil6                                      sin datos (host cargado, timeout)
+10  d89696692a121f67f48dd058c638e2c07298e6df27a8d8e4067095ed5b41bfaf mil7                                      virtio TIMEOUT -> VMFault -> MOZ_CRASH del browser
+11  343fd30f39ca98c346dea4b2869a4a370fbfddd0a5a8b4c8443bad67120ab0c3 mil7                                      browser sobrevive; href0=about:blank ready0=complete; nada mas
+12  9b34de821dc280e8545ba875ba769603c3eef3bf90d9d8ba544f0a0f21d831a7 original                                   mismo terminal con soft-wake (descartado)
+
+ELF final del parche = 343fd30f39ca98c346dea4b2869a4a370fbfddd0a5a8b4c8443bad67120ab0c3 (boot 11).
+Kernel siempre prístino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a.
+Regresión en cada boot: hello_dyn=42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0.
+
+# boot ledger - ff-rootcause continuation (2026-12-17, second session)
+# n   ELF sha256 (12)   image                                    cambio / hipotesis                              resultado
+13  be9988c20082      x/firefox-mil7.img                      traza JAR (openat/lseek/fstat/mmap/madvise/pread de fds .ja + faults JAR)  sin segundo open del JAR; solo actividad JAR de arranque; terminal igual
+14  be9988c20082      ffprobe/firefox-probe.img (JS zipread+asyncFetch)  idem + sonda JS que abre browser.xhtml desde JS   zipread OK 351661 B; jarprobe asyncFetch status=0 351661 B; ventana sigue about:blank a los 30 s
+15  (abortado)        -                                        lanzamiento fallido (sin QEMU)                    sin datos, no cuenta como boot
+16  be9988c20082      ffprobe/firefox-probe5.img (wp+observers)  idem                                            OOM 0x8007000E en el request del JAR de browser.xhtml; global del documento creado; sin root element
+17  af3e424bf0fe      ffprobe/firefox-probe6.img (control+retry)  + trazas de fallo (mmap/mremap/brk/vm_map_page_at)  10x mmap_pick FAIL de 0x400000000 (16 GiB) justo antes del OOM; la ventana de control (aboutRobots.xhtml, 2 KiB) tambien da OOM
+18  0d3184f0241a      x/firefox-mil7.img                     FIX: MMAP_REGION_HIGH 0x400000000 -> 0x400000000000  las reservas de 16 GiB ahora pasan; OOM desaparece; browser.xhtml sigue sin parsear
+19  1eae066229e7      ffprobe/firefox-probe5.img             + traza kind/path de los fds del poll              sin evento OOM; global del documento creado; loc=browser.xhtml; sin root element
+20  1eae066229e7      ffprobe/firefox-probe7d.img            ticks de estado del documento                      ready=loading elem=null ct=application/xhtml+xml busy=3
+21  1eae066229e7      ffprobe/firefox-probe6.img             ventana de control aboutRobots.xhtml               aboutRobots tambien queda en about:blank (mismo patron: JAR START -> nada)
+22  1eae066229e7      x/firefox-mil7.img                     MOZ_LOG=nsJarProtocol:5,DocumentChannel:5,nsZipArchive:5  canal JAR de browser.xhtml: GetItem -> OnStartRequest -> OnDataAvailable; nada mas
+23  064c30a37845      x/firefox-mil7.img                     logs de park/poll silenciados (rc_quiet_logs=1)     mismo terminal, corrida mas corta
+24  064c30a37845      x/firefox-mil7.img                     corrida larga (1200 s sin marclient)                20 min y 0 marcas xhtml: no es solo lentitud
+25  064c30a37845      x/firefox-mil7.img                     MOZ_LOG=expatdriver:5,nsXULContentSink:5,...     0 lineas de expatdriver / nsXULContentSink (en host: 244 / 6702): el parser nunca recibe datos
+26  064c30a37845      x/firefox-mil7.img                     MOZ_LOG=nsDocShell:5,LoadGroup:4,nsJarProtocol:5   canal JAR entrega 1 OnDataAvailable; justo despues VMFault ip=10053931 addr=0 y MOZ_CRASH: wasm_rt_syscall_set_segue_base EINVAL
+27  668861ac41c3      x/firefox-mil7.img                     FIX: arch_prctl ARCH_SET_GS=0x1001 / GET_GS=0x1004  browser.xhtml PARSEA: 21 marcas `bm`, fases onBeforeInitialXULLayout y onDOMContentLoaded, Tabbrowser.create; luego fork-abort por falta de memoria y crash
+28  (en curso)         x/firefox-mil7.img                     MEM=size=6G (QEMU, kernel intacto)                 -
+# Continuacion: presupuesto 16, usados 16 (boots 13..28; el 15 se aborto sin QEMU y no cuenta).
+# ELF final del parche (logs completos, rc_quiet_logs=0) = 01bbb2787baee45c51fa76893f18edfc0f781c9cb259fdc5d8e07c7743e72907
+# Los boots 23..28 usaron builds con rc_quiet_logs=1 (solo se silencian lineas de park/poll).
+
+# boot ledger - ff-rootcause continuation 2 (2026-12-17, third session)
+# n   ELF sha256 (12)   image                    cambio / hipotesis                                  resultado
+# Justificacion: cada boot verifica el fix anterior y mide el siguiente fallo (no hay forma de
+# observar el guest sin bootear; los analisis estaticos se hicieron antes, ver RESULT.md).
+29  50945d886cc6      x/firefox-mil7.img       sendmsg/recvmsg FD_LOOP + SCM_RIGHTS                 ENOTSOCK desaparece; 136 hitos; hijos mueren por VMFault
+30  464cafc02e5f      x/firefox-mil7.img       + trazas [lp] del ciclo de vida FD_LOOP              ENOSPC en sendmsg del padre; [lp]: padre cierra fd 44 -> hijo HUP
+31  08649f4ef8f5      x/firefox-mil7.img       + sendmsg streaming + epoll_ctl ops correctas       sin error de canal; [lp] limpio; hijos mueren por VMFault
+32  b34c02ccaa06      x/firefox-mil7.img       + volcado r11-r15, objeto r14, code@ip               r14=libxul+0x14cab60 (tabla SIMD de rodata)
+33  437f298aa7ac      x/firefox-mil7.img       + volcado marco [rsp+2438] y area MOZ_CRASH         marco=0: prologo no ejecutado -> salto corrupto
+# ELF final del parche = 437f298aa7ac5449d03f5120da09bfb6bc26950bbe7b76ac4860e7e910e918e0 (boot 33)
+# Parche final = 957cd35489f26f69e02e726d72a0ade5f6ada33dcc5a1c4d465a5a96deb1dc54
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a
+# Regresion en cada boot 29-33: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0
+# Todos con MEM=size=6G (QEMU; kernel intacto) y TIMEOUT=1500.
+# boot ledger - ff-rootcause continuation 3 (2026-12-17, fourth session)
+# n   ELF sha256 (12)   image                  cambio / hipotesis                                                   resultado
+# Justificacion: el fallo restante es un salto corrupto en los hijos; cada boot
+# agrega solo la instrumentacion o el fix necesario para la siguiente medicion.
+34  d60d106d7442      x/firefox-mil7.img     + dump profundo (canaria, saved regs, stkscan 64), verificacion ctx read-back, deteccion fastpath   abortado por timeout del arnes a los 10 min, sin llegar al fault (no cuenta)
+35  487ccbce0fe6      x/firefox-mil7.img     + entrega real de SIGSEGV (rt_sigframe/ucontext/sigaltstack/rt_sigreturn)   FASTPATH gettid en pid=12/13; pid=12 #GP en movdqa por rsp desalineado tras el fast path; pid=13 VMFault
+36  aa54c56d2b71      x/firefox-mil7.img     FIX: parchear 0f05->cdc8 en el contenido FF-FS materializado (tabla de 794 sitios)   FASTPATH=0, sin #GP, pid=13 sobrevive; pid=12 MOZ_CRASH "Shared memory PlatformHandle is not safe to map"
+37  a15edc6916e8      x/firefox-mil7.img     FIX: F_ADD_SEALS/F_GET_SEALS en fcntl (estado por dynnode)   mismo MOZ_CRASH "not safe to map"; sin [seal] GET: el chequeo de sellos se saltea
+38  b97a9fd60035      x/firefox-mil7.img     diag: logs de memfd/seals/shm-mmap   memfd solo para el test (fd=29); todos los shm son /dev/shm con seals=0 y len < plen (p.ej. 0x70800 < 0x71000)
+39  228888ac383c      x/firefox-mil7.img     FIX: crecer el dyn file hasta off+plen al mapear MAP_SHARED (invariante de Linux: st_size >= mapping)   los crecimientos se aplican; el abort sigue pero ahora con evidencia: [seal] GET pid=12 fd=18 seals=0 dyn=dev/shm/org.mozilla.ipc.8.5 (el receptor exige F_SEAL_SHRINK)
+40  12d570dabff7      x/firefox-mil7.img     FIX: sellar SHRINK|GROW al crear la vista MAP_SHARED (el camino shm_open del guest nunca sella el fichero)   [seal] GET seals=6 en 6 handles; CERO procesos muertos (0 VMFault, 0 MOZ_CRASH); Marionette recibe WebDriver:NewSession y queda en "Waiting for initial application window"; sin PNG
+# ELF final del parche = 12d570dabff79a596ee7035bb2e47e9700f40eeef6cab46ff6c81e6e8d012826 (boot 40)
+# Parche final = 77c30d1ea003b864023ac370a284d053c5b1b7a7e4431425a6d544f948e61e54
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (antes y despues de cada boot)
+# Regresion en cada boot 35-40: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0
+# Todos con MEM=size=6G (QEMU; kernel intacto) y TIMEOUT=1500.
+# boot ledger - ff-rootcause continuation 4 (2026-12-17/18, fifth session)
+# n   ELF sha256 (12)   imagen                   cambio / hipotesis                                                     resultado
+# Justificacion: la hipotesis "cola idle sin servicio" solo se puede medir dentro del guest; la instrumentacion
+# va en la imagen del browser (sin recompilar Firefox) y el fix en la personalidad.
+41  7fdf627d978b      x/firefox-idle41.img     instrumentacion JS de idle tasks (pw-*, sidle-*, idle-run-*/cb-*)   pw-idle-enter alcanzado; pw-idle-probe NUNCA corre; 0/10 browser-window-idle-tasks; 0/24 browser-idle-startup; gmain 140178 parks, 0 ready, todo por deadline blando de 5 ms (~420k lineas de serial)
+42  b62e17a49cd2      x/firefox-idle41.img     FIX: deadline blando de poll infinito se re-arma en vez de despertar al guest   gmain duerme (0 resumes espurios); idle drena: pw-idle-probe, 10/10 ventana, final-cb y final-notify; Marionette responde NewSession; marclient envia Navigate; el browser muere por untyped agotado (6G) con VMFault demand_err=-101
+# Justificacion resto de la sesion: cada boot verifica el fix anterior y mide el siguiente limite;
+# no hay forma de observar el guest sin bootear. Analisis estatico entre boots (Firefox source en el host).
+43  b62e17a49cd2      x/firefox-idle41.img     MEM=10G (mismo ELF que 42)                                            idle tasks 10/10 y final-notify; NewSession responde; Navigate enviado; sin respuesta en ~1250 s. El timer de 300 s del Navigate dispara en el Timer thread pero su callback nunca corre en el hilo principal. El hilo principal del contenido queda aparcado en poll sin despertar.
+44  0fe1747bbcbf      x/firefox-idle44.img     + censo de fds por proceso y anillo de syscalls al censo           mismo terminal. fd 27/28 = mPipeFDs del appshell (los bytes se escriben y se leen: cnt vuelve a 0). Sin bucle anomalo en el anillo del hilo principal.
+45  147328d677cd      x/firefox-idle44.img     + volcados completos (regs+stackwalk) a ~1250 s y ~1450 s         stack del hilo principal: nsAppShell::ProcessNextNativeEvent -> g_main_context_iteration -> NativeEventCallback -> NS_ProcessPendingEvents -> ThreadEventQueue::GetEvent::Wait. Sin navdone. Contenido a veces congelado en poll.
+46  ed209a8363ed      x/firefox-idle46.img     + censo de errores de syscall, npages por proceso; MOZ_LOG=nsDocShell:5,DocumentChannel:3,LoadGroup:4   El hijo agrega documentchannel:file:///tmp/page.html y dispara OnStartRequest; el padre no registra nada para ese canal. Contadores del canal IPC: todos los bytes consumidos en ambas direcciones; el ultimo mensaje padre->hijo es posterior al ultimo hijo->padre. Hilo principal del contenido congelado en poll (pc=875, 16 min).
+47  ed209a8363ed      x/firefox-idle46.img     MOZ_LOG=DocumentChannel:5,LoadGroup:4 (mismo ELF que 46)   DocumentChannelChild ctor para file:///tmp/page.html en el hijo; el padre NUNCA registra DocumentChannelParent ctor para ese canal (~15 min). Antes del Navigate: CNode raiz lleno (cursor=8192 free_n=0) y fork del utility process falla con ENOMEM.
+# ELF final del parche = ed209a8363ed727cc870a7d7f50f92ebd1fe2f36dd8d6eb13ced968c0f7d9316 (boots 46 y 47)
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (antes y despues de cada boot)
+# Regresion en cada boot 41-47: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0
+# MEM=size=6G en el 42 (fallo de memoria) y MEM=size=10G en 43-47 (QEMU; kernel intacto).
+# boot ledger - ff-rootcause continuation 5 (sixth session, 2026-12-18)
+# n   ELF sha256 (12)   imagen                   cambio / hipotesis                                                     resultado
+# Justificacion: el punto exacto del bloqueo del Navigate (mensaje PDocumentChannel no atendido por el padre) no se
+# puede observar sin bootear; cada boot agrega solo el log o la instrumentacion necesaria para la siguiente medicion.
+48  ed209a8363ed      x/firefox-idle46.img     MOZ_LOG=ipc:5,DocumentChannel:5,LoadGroup:4 (mismo ELF que 47)      Tras el DocumentChannelChild ctor de file://, el hilo IPC I/O Parent recibe -85..-91 pero el hilo principal solo despacha -83..-88; ultimo despacho del hilo principal en todo el boot: seqno=14. El timer de 300 s del Navigate vence en el Timer thread (park resume tid=122 res=-110, deadline 1504291034228) sin correr su callback (sin navdone/navfinally)
+49  4e786cf735b3      x/firefox-idle46.img     + traza acotada [ipc] de cabeceras IPC en sendmsg/recvmsg de FD_LOOP (personalidad)   El ctor de file:// es PNecko::Msg_PDocumentChannelConstructor (type 0x6c000f, route=MSG_ROUTING_CONTROL, seqno=-90, 916 B): el padre LO LEE (junto con -89 en una lectura de 1120 B) pero NUNCA despacha -89 ni -90. Mismo terminal: hilo principal trabado tras despachar seqno=14 (canal del compositor); timer de 300 s vencido sin callback
+50  4e786cf735b3      x/firefox-idle46.img     MODE=shot: firefox --headless --screenshot file:///tmp/page.html    SE PRODUJO EL PNG: /tmp/shot.png 13619 B md5 9e0c32b06810e6d3858f12ab66b26bb5 (recuperado del serial base64, md5 identico al del guest). La imagen 1366x768 muestra la pagina real (fondo azul, "Firefox on seL4", parrafo, caja verde). El camino --screenshot no usa DocumentChannel (0 ctors) y renderiza; el camino Marionette sigue trabado
+# ELF final del parche = 4e786cf735b3e28809f03253a9ce0a80e72ef0fb66a794864eda0e91d5488de2 (boots 49/50)
+# Parche final = 25181ca20ee672b2983b4caf92266321b00d7fdafcfe81bea14337a947fb5a9a (mkpatch_rc.sh: aplica en ff-childcap y reconstruye 4e786cf7)
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (antes y despues de cada boot)
+# Regresion en cada boot 48-50: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0
+# MEM=size=10G en los tres (QEMU; kernel intacto). TIMEOUT=1600 en 48/49 y 900 en 50.
+# boot ledger - ff-rootcause continuation 6 (seventh session, 2026-12-18)
+# n   ELF sha256 (12)   imagen                   cambio / hipotesis                                                     resultado
+# Justificacion: el objetivo de la sesion es linuxfoundation.org; el camino --screenshot ya renderiza
+# file:// (boot 50) y el bloqueo restante es el wedge del hilo principal. Cada boot mide una hipotesis
+# distinta del wedge (no hay forma de observarlo sin bootear) o prueba el URL real.
+51  4e786cf735b3      x/firefox-idle46.img     MODE=shot https://linuxfoundation.org + prefs TLS (OCSP off, h2/h3 off, sin speculative)   DNS ok (linuxfoundation.org -> 3.131.150.69, 2 queries), fecha del guest correcta (2026-12-18); 0 sockets TCP, 0 connects; 17 stall dumps; sin screenshot (TIMEOUT 1200). El wedge ocurre antes de iniciar la carga de red
+52  ed20f99e7ce7      x/firefox-idle46.img     watchdog de futex habilitado (wakeup espurio legal) + MOZ_LOG=nsRefreshDriver:5,ipc:5,DocumentChannel:5   watchdog 12 veces (35-55 hilos futex despertados); sin cambio: el hilo principal termina aparcado en un MutexImpl (uaddr=398a0130 val=2 cur=2), vsync aparcado, SwComposite en read de pipe (kind=2, no cubierto); los ticks del refresh driver terminan ("done.") y dejan de ocurrir (0 transacciones); sin TCP, sin screenshot
+53  d6949a608c8c      x/firefox-idle46.img     watchdog extendido a TODOS los park kinds (EINTR para pipe/eventfd/wait4, 0 para poll/epoll)   watchdog 12 veces: 569 futex + 23 pipe + 37 poll + 24 wait4 + 45 epoll despertados; SIN cambio (mismo terminal, sin TCP, sin screenshot): no es un wakeup perdido de ningun waiter aparcado
+54  4e786cf735b3      x/firefox-idle46.img     sin cambio de codigo: --safe-mode + MOZ_FORCE_DISABLE_E10S=1 (arranque magro, sin extensiones ni procesos de contenido)   sin stalls detectados, pero linuxfoundation.org NUNCA se consulta por DNS y no hay ningun socket TCP; el hilo principal queda en un loop de poll (pc 4131->4152) sobre el mismo mutex val=2; sin screenshot
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (antes y despues de cada boot)
+# Regresion en cada boot 51-54: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0
+# MEM=size=10G en todos (QEMU; kernel intacto). TIMEOUT=1200.
+# boot ledger - ff-rootcause continuation 7 (octava sesion, 2026-12-18)
+# n   ELF sha256 (12)   imagen                   cambio / hipotesis                                                     resultado
+# Justificacion: el wedge del hilo principal es una espera circular logica; cada boot agrega solo la
+# instrumentacion necesaria para la siguiente medicion (no hay forma de observar el guest sin bootear).
+55  b9c33447e25a      x/firefox-idle46.img    primer intento del shadow futex (per-uaddr waiters + last waker)      ABORTADO a los ~4 min de guest: bug propio en la tabla (evictaba entradas usadas en vez de usar slots libres); sin datos, no cuenta
+56  2ae86433eaec      x/firefox-idle46.img    shadow corregido + censo de fds para todo pid>2 + https URL      gates OK; TIMEOUT 1200; 0 TCP, sin PNG; 10 reportes FX; al final TODOS los hilos duermen, appshell pipe vacio (cnt=0, wtot=rtot) y eventfd=0: el hilo principal espera un evento que nunca llega
+57  2ae86433eaec      x/firefox-idle46.img    + MOZ_LOG=DocumentChannel:5,nsHttp:4,nsSocketTransport:4,nsHostResolver:5   la carga del URL arranca: canal https, DNS 3.131.150.69, nsSocketTransport::Init host=linuxfoundation.org:443; NUNCA se crea socket TCP; el browser muere a los 582 s con MOZ_RELEASE_ASSERT(!cx->realm()->handlingInterrupt()) en js::RunScript (reentrada de JS durante un interrupt)
+58  2ae86433eaec      x/firefox-idle46.img    dom.use_watchdog=false + max_script_run_time=0 + max_chrome_script_run_time=0 (solo prefs)   TIMEOUT 1200; DNS ok; igual 0 sockets TCP y sin PNG; el terminal es el mismo (main en poll): el camino watchdog/interrupt NO es la causa del wedge
+59  ad4d9bbcf58c      x/firefox-idle46.img    FIX personalidad: lectura de fichero dyn vacio (len=0, data=NULL) devuelve 0 (EOF) en vez de EIO   era el NS_ERROR_STORAGE_IOERR de places/formhistory.sqlite; "Could not open connection" pasa de 9 a 0; gates OK; sigue 0 TCP y el mismo crash de interrupt a los 579 s
+60  ad4d9bbcf58c      x/firefox-idle46.img    + MOZ_LOG=nsSocketTransport:5,nsHttp:5   TIMEOUT 1000; el transport se crea/Init/destruye sin conectar; el canal falla con 0x804B0033 = NS_ERROR_UNKNOWN_SOCKET_TYPE: GetSocketProvider("ssl") falla porque EnsureNSSInitializedChromeOrContent() devuelve false (NSS no inicializa)
+61  93c6bff65d40      x/firefox-idle46.img    FIX personalidad: /dev/urandom y /dev/random (FD_RANDOM, PRNG propio)   /dev/urandom se lee (kind=16); NSS ya no bloquea; el primer connect real aborta a los 155 s por la guarda MOZ_DISABLE_NONLOCAL_CONNECTIONS=1 ("Attempting to connect to non-local address!") -> SIGSEGV. En el host, hacer inopenable /dev/urandom reproduce el fallo previo (hang + channelStatus 2152398899 = 0x804B0033)
+62  93c6bff65d40      x/firefox-idle46.img    EXTRA_ENV='MOZ_DISABLE_NONLOCAL_CONNECTIONS=0' + region/speculative connect off (solo prefs)   TIMEOUT 1200; PRIMER TCP ESTABLISHED del proyecto: connect STREAM -> 3.131.150.69:443, local_port=49152; ClientHello 1897 B enviado y ~4.8 KB TLS recibidos; el servidor manda FIN (CLOSE_WAIT), el cliente no manda el segundo flight ni drena el socket; sin screenshot. Otra conexion a 151.101.1.91 completo TLS/HTTP corto; limite real: una sola conexion TCP (net_tcp_owner) -> EMFILE en las concurrentes
+# ELF final del parche = 93c6bff65d40bdcdc4592c6a0ce6f99af3cc5b6c2767ec17310ecfafc9ce1758 (boots 61/62)
+# Parche final = 0c256af85184e55fbedf8d1169ce0e7f60c0664c80b87d39dcfe33fb17ad4867 (mkpatch_rc.sh: aplica en ff-childcap y reconstruye 93c6bff6)
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (antes y despues de cada boot)
+# Regresion en cada boot 56-62: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0
+# MEM=size=10G en todos (QEMU; kernel intacto). TIMEOUT=1200 (1000 en el 60).
+# boot ledger - ff-rootcause continuation 8 (novena sesion, 2026-12-18)
+# n   ELF sha256 (12)   imagen                   cambio / hipotesis                                                     resultado
+# Justificacion: no hay forma de observar el guest sin bootear; cada boot valida un fix medido y mide el siguiente limite.
+63  cff45f9210d6      x/firefox-idle46.img    FIX: stack TCP por socket (16 concurrentes, puerto efimero global) + send() permitido en CLOSE_WAIT (mitad cerrada) + compactacion del rx_buf + instrumentacion recv (bytes entregados vs buffer, cabecera TLS)   ABORTADO a los 600 s por el timeout del arnes (no es terminal propio): aun asi mide lo esencial -> el handshake TLS a 3.131.150.69 COMPLETA (send len=64 ok en CLOSE_WAIT), llegan records 0x17 y se leen; DOS conexiones TCP concurrentes (slots 0 y 1, puertos 49152/49153) y reuso de slot; sin PNG aun
+64  cff45f9210d6      x/firefox-idle46.img    mismo ELF que 63, corrida completa (TIMEOUT 1200)                             TIMEOUT 1200, sin PNG: la pagina (www.linuxfoundation.org 199.60.103.225) seguia descargando records TLS 0x17 al final, socket drenado (buf=0), poll wr=1, sin send FAIL: avanza pero el guest es lento (32 records, ~25 KB en la ultima conexion)
+65  cff45f9210d6      x/firefox-idle46.img    mismo ELF, TIMEOUT 3000 para distinguir "lento" de "trabado"                    TIMEOUT 3000 (50 min), sin PNG: 12 conexiones, 0 send FAIL; el apex 3.131.150.69 cierra a los ~2.3 s (reproducido en el host) y el guest casi nunca alcanza a leer el redirect; la carga de www.linuxfoundation.org no se intenta en este boot (no hay DNS de www). Varias conexiones de servicios en segundo plano se liberan por "recv idle timeout" en ESTABLISHED
+66  cff45f9210d6      x/firefox-idle46.img    mismo ELF + prefs que sacan del camino de verificacion de cert el trabajo de red (OCSP/CRLite/pinning off); TIMEOUT 2700   TIMEOUT 2700 (45 min), sin PNG: se llega a www.linuxfoundation.org (199.60.103.31) con varias conexiones; al final muchos hilos StreamTrans aparcados en el mutex 534107a0 y una conexion ESTABLISHED a 104.17.25.14; 0 send FAIL. Una conexion a www se libera por "recv idle timeout" en ESTABLISHED
+# 63-66 usan el mismo ELF cff45f9210d6b491be1648fe7a8a1b352c106055cbb988cb91782f46d3477009 y el mismo parche b73d2ba0a26aeb7d1163cb1a005cb987fcc0312111f86abe9a93e316f6c7c3d6
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (verificado antes y despues del 63)
+# MEM=size=10G (QEMU; kernel intacto). TIMEOUT=1200.
+# boot ledger - ff-rootcause continuation 9 (decima sesion, 2026-12-18)
+# n   ELF sha256 (12)   imagen                   cambio / hipotesis                                                     resultado
+# Justificacion: no hay forma de observar el guest sin bootear; cada boot valida un fix medido y mide el siguiente limite.
+67  35249b41aec3      x/firefox-idle46.img     FIX recv: net_recv no hace busy-wait (1 pump rapido), would-block -> EAGAIN (nunca ETIMEDOUT), net_pump_quick para readiness, park kind 8 (cola por socket) para lecturas bloqueantes   TIMEOUT 1500 sin PNG pero 102 conexiones TCP y 4.26 MB recibidos en 25 min (boot 66: 11 conexiones en 45 min); www.linuxfoundation.org en 199.60.103.225/31 y decenas de recursos de terceros; 0 send FAIL
+68  35249b41aec3      x/firefox-idle46.img     mismo ELF, h2 habilitado, TIMEOUT 3600                                     SIGSEGV ~27 min: muere el proceso de contenido; PT_Map err=2 con free_n=6; browser MOZ_RELEASE_ASSERT(result.isOk()) en SharedStringMap
+69  35249b41aec3      x/firefox-idle46.img     h2 off + media.rdd-process.enabled=false, TIMEOUT 3600                     SIGSEGV ~27 min: 106 conexiones; mismo assert tras 4353+ alloc_object NO-SLOT type=8 con free_n=0 (CNode raiz agotado; la eviccion ya no alcanza)
+70  35249b41aec3      x/firefox-idle46.img     validacion del park kind 8: wget http://199.60.103.225/ (lectura bloqueante)   OK: [net] park tid=5 fd=3 slot=0 op=0 len=4096 -> [net] recv n=408 -> [disp] park resume tid=5 kind=8 res=408; gates hello_rc_is_42 y FSMAP PASS (sin Firefox en este boot)
+71  35249b41aec3      x/firefox-idle46.img     + javascript.enabled=false, TIMEOUT 3600                                   SIGSEGV ~19 min: 40 conexiones; muere el contenido (VMFault) y despues el browser en el mismo assert de SharedStringMap
+72  35249b41aec3      x/firefox-idle46.img     + permissions.default.image=2, TIMEOUT 3600                                SIGSEGV ~10 min: 1 conexion; browser MOZ_RELEASE_ASSERT(!cx->realm()->handlingInterrupt()) en js::RunScript
+73  35249b41aec3      x/firefox-idle46.img     72 + dom.use_watchdog=false, max_script_run_time=0, max_chrome_script_run_time=0, dom.ipc.processHangMonitor=false, TIMEOUT 3600   SIGSEGV ~14 min: 22 conexiones; el contenido muere en libglib con demand_err=-12 (sin frame por presion de caps) y luego el browser en el assert de SharedStringMap
+# 67-73 usan el mismo ELF 35249b41aec3d6861ce361b0dfb325e8b1077e0d7a1f8539aa6524a58f261a33 y el mismo parche ef9fde9e5414cfb8b757ca8d0d7df4ebcc228a5b9e91ae7a50368e4338b32eb8 (mkpatch_rc.sh: aplica en ff-childcap y reconstruye byte a byte)
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (verificado antes y despues de cada boot)
+# MEM=size=10G (QEMU; kernel intacto). TIMEOUT: 1500 en 67, 3600 en 68/69/71/72/73, 240 en 70.
+# Regresion en cada boot: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0 (el 70 no lanza Firefox).
+
+# boot ledger - ff-rootcause continuation 10 (decima primera sesion, 2026-12-18)
+# n   ELF sha256 (12)   imagen                   cambio / hipotesis                                                     resultado
+# Justificacion: no hay forma de observar el guest sin bootear; cada boot valida un fix medido y mide el siguiente limite.
+74  f05c7d3f4169      x/firefox-idle46.img    ff-chroot: guard raiz 51->38 + 3 CNodes hijos (32768 slots); https load, 3600   CHROOT ACTIVO ([chroot] active guard=38 cnodes=2480,2481,2482); 0 NO-SLOT en todo el boot (desaparece el muro del CNode raiz); SIGSEGV ~32 min: MOZ_RELEASE_ASSERT(result.isOk()) (SharedStringMap) + fallos de escritura en /tmp => tabla de dyn nodes agotada
+75  ca88f8d245fa      x/firefox-idle46.img    + MAX_DYN_NODES 96->512, dyn pool 32->128 MiB, [dyn] census/TABLE FULL   0 NO-SLOT; 0 fallos de escritura en /tmp (nodes=106/512, pool 26.9/128 MiB); SIGSEGV ~24.5 min: [shm] cache full x13 -> IPDL "Error deserializing 'nsCString'" (pid 10) y abort del browser (Nimbus RemoteSettingsExperimentLoader.sys.mjs:311)
+76  a18949643baa      x/firefox-idle46.img    + SHM_CACHE_MAX 2048->8192; mismo https load                                  SE PRODUJO EL PNG: /tmp/shot.png 1476882 B md5 f7918c07... 1366x6488, recuperado del serial (base64) con md5 identico; la pagina COMPLETA de linuxfoundation.org (hero, proyectos, seguridad, eventos, noticias, footer); shot_rc=0, 0 MOZ_CRASH, 90 conexiones TCP, 0 NO-SLOT, shm pico 2739/8192; ZM_MARIONETTE_END a los 2030 s
+# 74-76 usan la misma imagen del browser; ELF por boot: 74 f05c7d3f..., 75 ca88f8d2..., 76 a1894964...
+# ELF final del parche = a18949643baa3e995f00528d8ef6339cfc943d7a81050c6e96af2baa4fbc94c8 (boot 76)
+# Parche final = 77fc708ca41ff5f5da75270078f93010577ec33796ce2f55ad3057e3b9a32773 (mkpatch_rc.sh: aplica en ff-childcap y reconstruye byte a byte)
+# Kernel siempre pristino: cfefdf28aa1bb247baa2fe5be6d52c7d997185b92e89a1edebe3a83104fdf50a (verificado antes y despues de cada boot)
+# MEM=size=10G (QEMU; kernel intacto). TIMEOUT=3600 en los tres.
+# Regresion en cada boot: hello_rc_is_42, FSMAP sampled=184 bad=0 PASS, Mozilla Firefox 162.0

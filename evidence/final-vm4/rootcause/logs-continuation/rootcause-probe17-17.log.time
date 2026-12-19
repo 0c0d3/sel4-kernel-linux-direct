@@ -1,0 +1,3 @@
+START 1797507037 jue 17 dic 2026 08:30:37 -03
+END 1797507719 jue 17 dic 2026 08:41:59 -03
+END 1797507720 jue 17 dic 2026 08:42:00 -03 (manually stopped: 16GiB mmap FAIL correlates with OOM; host shim reproduced)
